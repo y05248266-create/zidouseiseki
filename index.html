@@ -1,0 +1,2194 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>自動成績ツール - 個人成績表＆目視採点一覧発行システム</title>
+    
+    <!-- Tailwind CSS (スタイリング) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome (アイコン) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <!-- SheetJS (Excel .xlsx 直接読み込み・書き出し用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- Encoding.js (文字化け防止) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f7ff',
+                            100: '#e0effe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            800: '#1e40af',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* 著作権表示 右下固定 (©2026 t-suzuki) */
+        .copyright-fixed {
+            position: fixed;
+            bottom: 12px;
+            right: 16px;
+            z-index: 9999;
+            background-color: rgba(15, 23, 42, 0.85);
+            color: #ffffff;
+            font-size: 11px;
+            padding: 6px 14px;
+            border-radius: 9999px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            pointer-events: auto;
+        }
+
+        /* A4印刷 & PDF出力専用スタイル（完全1枚収容ガード） */
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 4mm 4mm 4mm 4mm;
+            }
+            html, body {
+                background: white !important;
+                color: black !important;
+                font-size: 9pt;
+                width: 100%;
+                height: 100%;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            header, nav, .no-print, .copyright-fixed, #help-modal, #autosave-indicator {
+                display: none !important;
+            }
+            .print-area {
+                display: block !important;
+            }
+            /* 個人成績表：生徒1人につきA4 1枚で絶対に改ページ＆はみ出し防止 */
+            .student-a4-page {
+                page-break-after: always !important;
+                break-after: page !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+                box-sizing: border-box !important;
+                height: 275mm !important;
+                max-height: 275mm !important;
+                padding: 4mm !important;
+                border: 2px solid #000 !important;
+                margin: 0 auto !important;
+                display: flex !important;
+                flex-direction: column !important;
+                justify-content: space-between !important;
+                overflow: hidden !important;
+            }
+            /* 目視採点シート：10名ごとに改ページ */
+            .teacher-eval-page {
+                page-break-after: always !important;
+                break-after: page !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+                box-sizing: border-box !important;
+                height: 275mm !important;
+                max-height: 275mm !important;
+                padding: 4mm !important;
+                margin: 0 auto !important;
+                overflow: hidden !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans pb-20 select-none md:select-auto">
+
+    <!-- 画面上部 タイトルヘッダー -->
+    <header class="bg-gradient-to-r from-brand-900 via-brand-800 to-brand-700 text-white shadow-md sticky top-0 z-40 border-b border-brand-600">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="bg-white/10 p-2.5 rounded-2xl backdrop-blur-md border border-white/20">
+                    <i class="fa-solid fa-graduation-cap text-2xl sm:text-3xl text-blue-200"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-xl sm:text-2xl font-black tracking-tight">自動成績ツール</h1>
+                        <!-- 自動保存トーストインジケーター -->
+                        <span id="autosave-indicator" class="opacity-0 transition-opacity duration-300 bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                            <i class="fa-solid fa-cloud-arrow-up"></i> 自動保存済
+                        </span>
+                    </div>
+                    <p class="text-xs text-blue-200 mt-0.5">Googleフォーム振り返り 個人成績表 ＆ 教員目視採点シート発行システム</p>
+                </div>
+            </div>
+
+            <!-- ヘッダー操作ボタン群 -->
+            <div class="flex items-center gap-2 no-print flex-wrap">
+                <button onclick="openHelpModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-black px-3 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-circle-question text-slate-800"></i> <span>使い方</span>
+                </button>
+                <button onclick="saveAllDataToFile()" class="bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 border border-white/20" title="ファイルへ書き出し">
+                    <i class="fa-solid fa-download"></i> <span>保存 (JSON)</span>
+                </button>
+                <button onclick="document.getElementById('restore-file-input').click()" class="bg-white/10 hover:bg-white/20 text-white text-xs font-bold px-3 py-2 rounded-xl transition flex items-center gap-1.5 border border-white/20" title="ファイルから読み込み">
+                    <i class="fa-solid fa-upload"></i> <span>復元</span>
+                </button>
+                <input type="file" id="restore-file-input" accept=".json" onchange="restoreAllDataFromFile(event)" class="hidden">
+
+                <button onclick="load400SampleData()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-xl shadow-sm transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-vial"></i> <span>400名(4クラス)テストデータ読込</span>
+                </button>
+
+                <button onclick="clearAllStoredData()" class="bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition flex items-center gap-1" title="保存データをすべて初期化">
+                    <i class="fa-solid fa-rotate-left"></i> <span>初期化</span>
+                </button>
+
+                <button onclick="triggerPrintMode()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-print"></i> <span>印刷 / PDF作成</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- ナビゲーションタブ -->
+        <div class="bg-white rounded-2xl p-1.5 shadow-sm border border-slate-200 flex flex-wrap sm:flex-nowrap gap-1 no-print">
+            <button id="tab-btn-roster" onclick="switchTab('roster')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition bg-brand-600 text-white shadow-sm">
+                <i class="fa-solid fa-address-book"></i>
+                <span>① 生徒名簿連携</span>
+                <span id="badge-roster-count" class="bg-brand-100 text-brand-800 text-xs px-2 py-0.5 rounded-full font-black">0名</span>
+            </button>
+            <button id="tab-btn-lessons" onclick="switchTab('lessons')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-book-open"></i>
+                <span>② 授業別採点＆設定</span>
+            </button>
+            <button id="tab-btn-summary" onclick="switchTab('summary')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-layer-group"></i>
+                <span>③ 複数授業 総合評価</span>
+            </button>
+            <button id="tab-btn-cards" onclick="switchTab('cards')" class="tab-btn flex-1 py-3 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition text-slate-600 hover:bg-slate-100">
+                <i class="fa-solid fa-print"></i>
+                <span>④ 成績表 / 目視採点印刷</span>
+            </button>
+        </div>
+
+        <!-- ================= タブ1: 生徒名簿連携 ================= -->
+        <section id="tab-content-roster" class="tab-content space-y-6 no-print">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                <div class="border-b border-slate-100 pb-3 flex flex-wrap justify-between items-center gap-2">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fa-solid fa-address-book text-brand-600"></i>
+                            生徒名簿登録（メールアドレス ⇔ 氏名 紐づけ・クラス/出席番号対応）
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">
+                            「クラス」「出席番号」「氏名」「メールアドレス」に対応。自動でクラス順・出席番号順に並び替えられます。
+                        </p>
+                    </div>
+
+                    <!-- クラス絞り込みドロップダウン -->
+                    <div class="flex items-center gap-2">
+                        <label class="text-xs font-bold text-slate-600">表示クラス:</label>
+                        <select id="roster-class-filter" onchange="updateRosterUI()" class="p-1.5 border border-slate-300 rounded-xl text-xs font-bold outline-none bg-slate-50">
+                            <option value="all">すべてのクラス</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div onclick="document.getElementById('roster-file-input').click()" class="border-2 border-dashed border-brand-300 bg-brand-50/50 hover:bg-brand-100/50 transition rounded-2xl p-6 text-center cursor-pointer flex flex-col items-center justify-center">
+                        <i class="fa-solid fa-file-excel text-4xl text-brand-600 mb-2"></i>
+                        <p class="text-sm font-bold text-slate-700">名簿ファイル（.xlsx / .csv）をドロップ</p>
+                        <p class="text-xs text-slate-400 mt-1">「クラス」「出席番号」「氏名」「メールアドレス」の列に対応</p>
+                        <input type="file" id="roster-file-input" accept=".xlsx, .csv, .tsv" onchange="handleRosterFile(event)" class="hidden">
+                    </div>
+
+                    <div class="space-y-2">
+                        <label class="block text-xs font-bold text-slate-700">直接コピペ（[クラス / 出席番号 / 氏名 / メールアドレス] 自由順）</label>
+                        <textarea id="roster-paste-input" rows="5" placeholder="1年1組	1	相田 翔太	s2026001@school.ed.jp&#10;1年1組	2	石井 葵	s2026002@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                        <button onclick="processRosterPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">
+                            名簿テキストを登録する
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-100">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-bold text-slate-800 text-sm">現在登録されている生徒名簿 (<span id="roster-table-count">0</span>名)</h3>
+                        <button onclick="clearRoster()" class="text-xs text-rose-600 hover:text-rose-800 font-bold"><i class="fa-solid fa-trash"></i> 名簿をクリア</button>
+                    </div>
+                    <div class="max-h-60 overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-left text-xs">
+                            <thead class="sticky top-0 bg-slate-100 border-b border-slate-200 font-bold text-slate-700">
+                                <tr>
+                                    <th class="p-2.5 w-12 text-center">通しNo</th>
+                                    <th class="p-2.5 w-24 text-center">クラス</th>
+                                    <th class="p-2.5 w-16 text-center">出席番号</th>
+                                    <th class="p-2.5">氏名</th>
+                                    <th class="p-2.5">メールアドレス</th>
+                                </tr>
+                            </thead>
+                            <tbody id="roster-table-body" class="divide-y divide-slate-200">
+                                <tr><td colspan="5" class="p-4 text-center text-slate-400">名簿データがありません</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= タブ2: 授業別採点＆設定 ================= -->
+        <section id="tab-content-lessons" class="tab-content hidden space-y-6 no-print">
+            
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2 overflow-x-auto py-1" id="lesson-tabs-container"></div>
+                <button onclick="addNewLesson()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-plus"></i> <span>新しい授業を追加</span>
+                </button>
+            </div>
+
+            <div id="active-lesson-panel" class="space-y-6">
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                    <div class="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-3">
+                        <div class="flex items-center gap-2">
+                            <i class="fa-solid fa-book-bookmark text-brand-600 text-lg"></i>
+                            <input type="text" id="lesson-title-input" onchange="updateCurrentLessonTitle(this.value)" class="text-base sm:text-lg font-bold text-slate-800 border-b border-dashed border-slate-300 focus:border-brand-500 outline-none px-1" placeholder="授業タイトル（例：第1回 CPUと情報機器）">
+                        </div>
+                        <button onclick="deleteCurrentLesson()" class="text-xs text-rose-500 hover:text-rose-700 font-bold flex items-center gap-1">
+                            <i class="fa-solid fa-trash-can"></i> この授業データを削除
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div onclick="document.getElementById('lesson-file-input').click()" class="border-2 border-dashed border-brand-300 bg-brand-50/50 hover:bg-brand-100/50 transition rounded-2xl p-5 text-center cursor-pointer flex flex-col items-center justify-center">
+                            <i class="fa-solid fa-file-circle-plus text-3xl text-brand-600 mb-2"></i>
+                            <p class="text-xs sm:text-sm font-bold text-slate-700">Googleフォーム回答エクセル (.xlsx / .csv) をドロップ</p>
+                            <p class="text-[11px] text-slate-400 mt-1">タイムスタンプ／メールアドレス／振り返り文章</p>
+                            <input type="file" id="lesson-file-input" accept=".xlsx, .csv, .tsv" onchange="handleLessonFile(event)" class="hidden">
+                        </div>
+
+                        <div class="space-y-2">
+                            <label class="block text-xs font-bold text-slate-700">回答テキスト直接貼り付け</label>
+                            <textarea id="lesson-paste-input" rows="4" placeholder="2026/10/14 10:00:00	s2026001@school.ed.jp	CPUと情報機器について理解できました。" class="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                            <button onclick="processLessonPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">
+                                一括自動採点を実行する
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                    <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+                        <h3 class="font-bold text-slate-800 text-sm flex items-center gap-2">
+                            <i class="fa-solid fa-sliders text-brand-600"></i> この授業のキーワード・文字数採点ルール
+                        </h3>
+                        <button onclick="saveAndApplyLessonRules()" class="bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-2 px-3.5 rounded-xl transition shadow-sm">
+                            ルールを保存して再採点
+                        </button>
+                    </div>
+
+                    <div class="bg-blue-50/60 border border-blue-200 p-4 rounded-xl space-y-2">
+                        <label class="block text-xs font-bold text-blue-900">指定キーワード（カンマ区切り・重複は1カウント）</label>
+                        <input type="text" id="lesson-keywords" value="CPU, 情報機器, ソフトウェア" class="w-full p-2.5 border border-slate-300 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-brand-500">
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+                        <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
+                            <div class="flex justify-between items-center">
+                                <span class="font-bold text-slate-800">文字数ルール</span>
+                                <button onclick="addLessonCharRow()" class="text-brand-600 font-bold hover:underline">+ 段階追加</button>
+                            </div>
+                            <div id="lesson-char-rules-list" class="space-y-1.5"></div>
+                            <div class="pt-2 border-t border-slate-200 flex items-center gap-2">
+                                <span>その他 ➔</span>
+                                <input type="number" id="lesson-char-default-score" value="1" class="w-14 p-1 border rounded text-center font-bold"> 点
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
+                            <div class="flex justify-between items-center">
+                                <span class="font-bold text-slate-800">キーワード数ルール</span>
+                                <button onclick="addLessonKwRow()" class="text-emerald-600 font-bold hover:underline">+ 段階追加</button>
+                            </div>
+                            <div id="lesson-kw-rules-list" class="space-y-1.5"></div>
+                            <div class="pt-2 border-t border-slate-200 flex items-center gap-2">
+                                <span>その他 ➔</span>
+                                <input type="number" id="lesson-kw-default-score" value="0" class="w-14 p-1 border rounded text-center font-bold"> 点
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-amber-50/70 border border-amber-200 p-4 rounded-xl space-y-2 text-xs">
+                        <div class="flex justify-between items-center">
+                            <span class="font-bold text-amber-900">評価記号（A°, A, B等）への変換</span>
+                            <button onclick="addLessonGradeRow()" class="text-amber-700 font-bold hover:underline">+ 段階追加</button>
+                        </div>
+                        <div id="lesson-grade-rules-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 pt-1"></div>
+                        <div class="pt-2 border-t border-amber-200 flex items-center gap-2">
+                            <span>その他 ➔</span>
+                            <input type="text" id="lesson-grade-default-mark" value="D" class="w-16 p-1 border rounded text-center font-bold">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 採点結果一覧 ＆ 重複判定通知 -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                    <div class="flex flex-wrap justify-between items-center gap-3">
+                        <div class="flex items-center gap-3">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-sm">この授業の採点結果・一覧 (手入力修正可能)</h3>
+                                <p class="text-xs text-slate-400">※点数や評価記号は表内で直接変更できます</p>
+                            </div>
+                            <div class="flex items-center gap-1 text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1.5 rounded-xl border border-slate-200">
+                                <span>クラス絞込:</span>
+                                <select id="lesson-class-filter" onchange="renderActiveLessonUI()" class="bg-transparent outline-none font-bold text-brand-700">
+                                    <option value="all">すべてのクラス</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="exportCurrentLessonCSV('teacher')" class="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition">
+                                <i class="fa-solid fa-file-excel"></i> 教員用詳細CSV
+                            </button>
+                            <button onclick="exportCurrentLessonCSV('student')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition">
+                                <i class="fa-solid fa-file-export"></i> 生徒用記号CSV
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 重複回答アラートバナー -->
+                    <div id="duplicate-alert-box" class="hidden bg-rose-50 border-2 border-rose-300 p-3.5 rounded-2xl flex flex-wrap justify-between items-center gap-3">
+                        <div class="flex items-center gap-2.5 text-rose-900 text-xs sm:text-sm font-bold">
+                            <div class="bg-rose-500 text-white p-2 rounded-xl flex-shrink-0">
+                                <i class="fa-solid fa-triangle-exclamation text-base"></i>
+                            </div>
+                            <span id="dup-count-msg">⚠️ 重複回答が検出されました。</span>
+                        </div>
+                        <button onclick="autoDeduplicateKeepLatest()" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-black px-4 py-2 rounded-xl transition shadow-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            <span>最新回答のみ残して重複を一括削除</span>
+                        </button>
+                    </div>
+
+                    <div class="overflow-x-auto max-h-[480px] overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead class="sticky top-0 bg-slate-100 z-10 font-bold text-slate-700 border-b border-slate-200">
+                                <tr>
+                                    <th class="p-2.5 w-16 text-center">クラス/番号</th>
+                                    <th class="p-2.5">氏名 (メールアドレス / 提出日時)</th>
+                                    <th class="p-2.5 text-center">文字数 (点)</th>
+                                    <th class="p-2.5 text-center">KW数 (点)</th>
+                                    <th class="p-2.5 text-center">合計点</th>
+                                    <th class="p-2.5 text-center">評価記号 (手修正可)</th>
+                                    <th class="p-2.5">振り返り記述内容</th>
+                                    <th class="p-2.5 text-center w-12">削除</th>
+                                </tr>
+                            </thead>
+                            <tbody id="lesson-results-table-body" class="divide-y divide-slate-200"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ================= タブ3: 複数授業 点数基準総合評価 ================= -->
+        <section id="tab-content-summary" class="tab-content hidden space-y-6 no-print">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+                <div class="border-b border-slate-100 pb-3 flex flex-wrap justify-between items-center gap-3">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fa-solid fa-layer-group text-brand-600"></i>
+                            複数授業の点数統合 ＆ 総合評価算出設定
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">
+                            全授業の「合計点」または「平均点」に基づき、総合評価を自動判定します。
+                        </p>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="exportSummaryCSV('teacher')" class="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition">
+                            <i class="fa-solid fa-file-excel"></i> 教員用総合CSV
+                        </button>
+                        <button onclick="exportSummaryCSV('student')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition">
+                            <i class="fa-solid fa-file-export"></i> 生徒用記号総合CSV
+                        </button>
+                    </div>
+                </div>
+
+                <div class="bg-amber-50/80 border border-amber-200 p-5 rounded-2xl space-y-4">
+                    <div class="flex flex-wrap justify-between items-center gap-3 border-b border-amber-200/60 pb-3">
+                        <div class="flex items-center gap-3">
+                            <h3 class="font-bold text-amber-900 text-sm flex items-center gap-2">
+                                <i class="fa-solid fa-calculator"></i> 判定基準モード選択:
+                            </h3>
+                            <select id="summary-mode-select" onchange="switchSummaryMode(this.value)" class="p-2 border border-amber-300 rounded-xl font-bold bg-white text-xs text-slate-800 outline-none">
+                                <option value="total">全授業の【合計点数】で判定する</option>
+                                <option value="avg">全授業の【平均点数】で判定する</option>
+                            </select>
+                        </div>
+                        <button onclick="addSummaryRuleRow()" class="bg-amber-200 hover:bg-amber-300 text-amber-900 text-xs font-bold px-3 py-1.5 rounded-lg transition flex items-center gap-1">
+                            <i class="fa-solid fa-plus"></i> 評価判定段階を追加
+                        </button>
+                    </div>
+
+                    <div id="summary-rules-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs"></div>
+
+                    <div class="pt-2 border-t border-amber-200 flex items-center justify-between gap-2 text-xs flex-wrap">
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-slate-700">その他 (上記未満の最下位) ➔ 総合評価:</span>
+                            <input type="text" id="summary-rule-default-mark" value="D" class="w-16 p-1.5 border border-slate-300 rounded text-center font-black text-rose-600">
+                        </div>
+                        <button onclick="saveSummaryRulesAndRecalculate()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition shadow-sm">
+                            設定を保存して総合評価を適用
+                        </button>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center flex-wrap gap-2">
+                        <h3 class="font-bold text-slate-800 text-sm">生徒別 点数集計 ＆ 総合評価一覧表</h3>
+                        
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-bold text-slate-600">表示クラス:</span>
+                            <select id="summary-class-filter" onchange="renderSummaryTable()" class="p-1 border border-slate-300 rounded-lg text-xs font-bold bg-white outline-none">
+                                <option value="all">すべてのクラス</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto max-h-[500px] overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead class="sticky top-0 bg-slate-100 z-10 font-bold text-slate-700 border-b border-slate-200" id="summary-table-head"></thead>
+                            <tbody id="summary-table-body" class="divide-y divide-slate-200"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= タブ4: 成績表 / 目視採点印刷 ＆ Excel出力 ================= -->
+        <section id="tab-content-cards" class="tab-content hidden space-y-6">
+            
+            <!-- 印刷＆Excel出力コントロールバー -->
+            <div class="no-print bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div class="flex flex-wrap justify-between items-center gap-3 border-b border-slate-100 pb-3">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-print text-brand-600 text-lg"></i>
+                        <h3 class="font-bold text-slate-800 text-sm">印刷 / PDF / Excel 出力設定</h3>
+                    </div>
+
+                    <div class="flex gap-2 flex-wrap">
+                        <!-- Excel一括出力ボタン -->
+                        <button id="excel-export-btn" onclick="handleExcelExport()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 text-sm">
+                            <i class="fa-solid fa-file-excel text-base"></i>
+                            <span id="excel-btn-text">生徒用 Excel一括出力 (1人1シート)</span>
+                        </button>
+
+                        <button onclick="window.print()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md flex items-center gap-2 text-sm">
+                            <i class="fa-solid fa-file-pdf"></i>
+                            <span>印刷 / PDF保存</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- モード・条件切り替え設定項目 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                    
+                    <!-- 1. 出力形式切り替え -->
+                    <div class="space-y-1.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        <label class="block font-bold text-slate-700">① 発行モード選択</label>
+                        <select id="print-mode-select" onchange="onPrintModeChanged()" class="w-full p-2 border border-slate-300 rounded-lg font-bold bg-white outline-none">
+                            <option value="student-cards">生徒用 A4個人成績表（1人1枚）</option>
+                            <option value="teacher-eval">教員目視採点シート（10人/A4 1枚）</option>
+                        </select>
+                    </div>
+
+                    <!-- 2. クラス絞り込み選択 -->
+                    <div class="space-y-1.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        <label class="block font-bold text-slate-700">② 出力対象クラス</label>
+                        <select id="print-class-filter" onchange="renderPrintContent()" class="w-full p-2 border border-slate-300 rounded-lg font-bold bg-white outline-none">
+                            <option value="all">すべてのクラス</option>
+                        </select>
+                    </div>
+
+                    <!-- 3. 生徒番号の印刷範囲指定 -->
+                    <div class="space-y-1.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        <label class="block font-bold text-slate-700">③ 出力対象の出席番号 (範囲指定可)</label>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="print-range-input" placeholder="例: 1-10 (空欄で全番号)" oninput="renderPrintContent()" class="w-full p-2 border border-slate-300 rounded-lg font-bold bg-white outline-none">
+                            <button onclick="document.getElementById('print-range-input').value=''; renderPrintContent();" class="text-xs bg-slate-200 hover:bg-slate-300 font-bold px-2 py-2 rounded-lg whitespace-nowrap">クリア</button>
+                        </div>
+                    </div>
+
+                    <!-- 4. 教員目視採点用 授業選択 -->
+                    <div id="teacher-lesson-select-box" class="space-y-1.5 bg-slate-50 p-3 rounded-xl border border-slate-200 opacity-50 pointer-events-none">
+                        <label class="block font-bold text-slate-700">④ 目視採点対象の授業</label>
+                        <select id="teacher-lesson-select" onchange="renderPrintContent()" class="w-full p-2 border border-slate-300 rounded-lg font-bold bg-white outline-none">
+                        </select>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- 動的印刷表示コンテナ -->
+            <div id="print-display-container" class="space-y-8">
+                <!-- JS動的生成 -->
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- 使い方説明ポップアップ（モーダル） -->
+    <div id="help-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm hidden p-4 transition-opacity no-print" onclick="if(event.target===this) closeHelpModal()">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div class="bg-gradient-to-r from-brand-900 to-brand-700 text-white p-4 sm:p-5 flex justify-between items-center">
+                <div class="flex items-center gap-2.5">
+                    <div class="bg-white/20 p-2 rounded-xl">
+                        <i class="fa-solid fa-circle-question text-lg sm:text-xl text-amber-300"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-black text-base sm:text-lg">自動成績ツールの使い方ガイド</h3>
+                        <p class="text-[11px] text-blue-200">クラス・出席番号連動 ＆ 高機能個人成績発行システム</p>
+                    </div>
+                </div>
+                <button onclick="closeHelpModal()" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <div class="p-5 overflow-y-auto space-y-4 text-xs sm:text-sm text-slate-700">
+                <div class="flex gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                    <div class="bg-brand-600 text-white font-black w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-xs">1</div>
+                    <div class="space-y-1">
+                        <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-address-book text-brand-600"></i> 生徒名簿の登録（「① 生徒名簿連携」タブ）
+                        </h4>
+                        <p class="text-slate-600 text-xs leading-relaxed">
+                            Excel/CSVをドロップまたはテキスト貼り付けます。「クラス」「出席番号」「氏名」「メール」列に自動対応し、クラス順・番号順に自動整列します。
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                    <div class="bg-brand-600 text-white font-black w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-xs">2</div>
+                    <div class="space-y-1">
+                        <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-book-open text-brand-600"></i> 回答データの読込 ＆ 自動採点（「② 授業別採点＆設定」タブ）
+                        </h4>
+                        <p class="text-slate-600 text-xs leading-relaxed">
+                            Googleフォーム回答を読み込み全自動採点。重複回答のアラートと「最新回答のみ保持」ワンクリック削除が可能です。
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                    <div class="bg-brand-600 text-white font-black w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-xs">3</div>
+                    <div class="space-y-1">
+                        <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-layer-group text-brand-600"></i> 複数授業の総合評価（「③ 複数授業 総合評価」タブ）
+                        </h4>
+                        <p class="text-slate-600 text-xs leading-relaxed">
+                            全授業の「合計点」または「平均点」に基づいて学期末等の総合評価（A°, A, Bなど）を一括自動算出します。
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                    <div class="bg-brand-600 text-white font-black w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-xs">4</div>
+                    <div class="space-y-1">
+                        <h4 class="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-print text-brand-600"></i> 成績表の印刷 / PDF / Excel一括出力（「④ 印刷」タブ）
+                        </h4>
+                        <p class="text-slate-600 text-xs leading-relaxed">
+                            クラスごとに指定して「A4 1枚印刷・PDF保存」または「生徒1人1シートExcel一括出力」が可能です。
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-100 p-3.5 border-t border-slate-200 flex justify-end">
+                <button onclick="closeHelpModal()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2 rounded-xl text-xs transition shadow-sm">
+                    閉じる
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右下固定 著作権表示 (©2026 t-suzuki) -->
+    <footer class="copyright-fixed select-none">
+        <i class="fa-regular fa-copyright"></i> 2026 t-suzuki
+    </footer>
+
+    <!-- ================= JavaScript Core Logic ================= -->
+    <script>
+        // --- 基本データ構造 ---
+        // roster = { "email@domain": { name: "氏名", className: "1年1組", studentNo: 1 } }
+        let roster = {};
+        let lessons = [];
+        let activeLessonId = null;
+
+        let summaryMode = 'total'; 
+        let summaryRules = [
+            { minScore: 24, mark: 'A°' },
+            { minScore: 20, mark: 'A' },
+            { minScore: 16, mark: 'B' },
+            { minScore: 12, mark: 'C' }
+        ];
+        let summaryDefaultMark = 'D';
+
+        const STORAGE_KEY = 'auto_grade_tool_data_v2026';
+        let autoSaveTimer = null;
+
+        // --- 初期化 ＆ 自動読み込み ---
+        window.onload = function() {
+            const loaded = loadFromLocalStorage();
+            if (!loaded || lessons.length === 0) {
+                addNewLesson("第1回：CPUと情報機器", false);
+            }
+            updateAllClassDropdowns();
+            updateRosterUI();
+            switchTab('roster');
+        };
+
+        // --- LocalStorage 自動保存＆インジケーター表示 ---
+        function saveToLocalStorage(showToast = true) {
+            try {
+                const dataObj = {
+                    roster: roster,
+                    lessons: lessons,
+                    summaryMode: summaryMode,
+                    summaryRules: summaryRules,
+                    summaryDefaultMark: summaryDefaultMark
+                };
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(dataObj));
+                if (showToast) triggerAutoSaveBadge();
+            } catch (e) {
+                console.error("AutoSave failed:", e);
+            }
+        }
+
+        function loadFromLocalStorage() {
+            try {
+                const jsonStr = localStorage.getItem(STORAGE_KEY);
+                if (jsonStr) {
+                    const dataObj = JSON.parse(jsonStr);
+                    if (dataObj.roster) roster = dataObj.roster;
+                    if (dataObj.lessons && Array.isArray(dataObj.lessons)) lessons = dataObj.lessons;
+                    if (dataObj.summaryMode) summaryMode = dataObj.summaryMode;
+                    if (dataObj.summaryRules) summaryRules = dataObj.summaryRules;
+                    if (dataObj.summaryDefaultMark) summaryDefaultMark = dataObj.summaryDefaultMark;
+
+                    if (lessons.length > 0) activeLessonId = lessons[0].id;
+                    return true;
+                }
+            } catch (e) {
+                console.error("Load LocalStorage failed:", e);
+            }
+            return false;
+        }
+
+        function triggerAutoSaveBadge() {
+            const badge = document.getElementById('autosave-indicator');
+            if (badge) {
+                badge.classList.remove('opacity-0');
+                badge.classList.add('opacity-100');
+                clearTimeout(autoSaveTimer);
+                autoSaveTimer = setTimeout(() => {
+                    badge.classList.remove('opacity-100');
+                    badge.classList.add('opacity-0');
+                }, 1800);
+            }
+        }
+
+        function clearAllStoredData() {
+            if (confirm('【ご注意】ブラウザに保存されている全データ（名簿・授業・採点ルール）を完全消去して初期状態にリセットしますか？')) {
+                localStorage.removeItem(STORAGE_KEY);
+                location.reload();
+            }
+        }
+
+        function openHelpModal() {
+            document.getElementById('help-modal').classList.remove('hidden');
+        }
+
+        function closeHelpModal() {
+            document.getElementById('help-modal').classList.add('hidden');
+        }
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') closeHelpModal();
+        });
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('bg-brand-600', 'text-white', 'shadow-sm');
+                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            });
+
+            document.getElementById(`tab-content-${tabName}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`tab-btn-${tabName}`);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+                activeBtn.classList.add('bg-brand-600', 'text-white', 'shadow-sm');
+            }
+
+            if (tabName === 'lessons') renderActiveLessonUI();
+            if (tabName === 'summary') renderSummaryTable();
+            if (tabName === 'cards') renderPrintContent();
+        }
+
+        // --- 旧データ／新データ構造の標準化ヘルパー ---
+        function normalizeRosterItem(val, emailDefault, defaultIndex) {
+            if (typeof val === 'string') {
+                return { name: val, className: '1組', studentNo: defaultIndex };
+            }
+            if (val && typeof val === 'object') {
+                return {
+                    name: val.name || emailDefault,
+                    className: val.className || '1組',
+                    studentNo: parseInt(val.studentNo, 10) || defaultIndex
+                };
+            }
+            return { name: emailDefault, className: '1組', studentNo: defaultIndex };
+        }
+
+        // --- クラス昇順 ➔ 出席番号昇順の自動ソート済み生徒一覧取得 ---
+        function getAllStudentsOrdered(filterClass = 'all') {
+            let rosterEmails = Object.keys(roster);
+            let unlistedEmailsSet = new Set();
+            
+            lessons.forEach(l => l.responses.forEach(r => {
+                if (r.email && !roster[r.email]) {
+                    unlistedEmailsSet.add(r.email);
+                }
+            }));
+
+            let allEmails = [...rosterEmails, ...Array.from(unlistedEmailsSet).sort()];
+
+            let studentList = allEmails.map((email, idx) => {
+                let norm = normalizeRosterItem(roster[email], email, idx + 1);
+                return {
+                    globalNo: idx + 1,
+                    studentNo: norm.studentNo,
+                    className: norm.className,
+                    email: email,
+                    name: norm.name
+                };
+            });
+
+            // クラス昇順 ➔ 出席番号昇順 ➔ 通し番号順 でソート
+            studentList.sort((a, b) => {
+                let classComp = a.className.localeCompare(b.className, 'ja', { numeric: true });
+                if (classComp !== 0) return classComp;
+                
+                let numComp = (a.studentNo || 0) - (b.studentNo || 0);
+                if (numComp !== 0) return numComp;
+
+                return a.globalNo - b.globalNo;
+            });
+
+            // 表示用通し番号を付与
+            studentList.forEach((s, idx) => {
+                s.num = idx + 1;
+            });
+
+            if (filterClass && filterClass !== 'all') {
+                studentList = studentList.filter(s => s.className === filterClass);
+            }
+
+            return studentList;
+        }
+
+        // クラス一覧の取得
+        function getClassList() {
+            let students = getAllStudentsOrdered('all');
+            let classes = new Set();
+            students.forEach(s => {
+                if (s.className) classes.add(s.className);
+            });
+            return Array.from(classes).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+        }
+
+        function updateAllClassDropdowns() {
+            const classList = getClassList();
+            const dropdownIds = ['roster-class-filter', 'lesson-class-filter', 'summary-class-filter', 'print-class-filter'];
+
+            dropdownIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const currentVal = el.value;
+                el.innerHTML = `<option value="all">すべてのクラス (${classList.length}クラス)</option>`;
+                classList.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c;
+                    opt.textContent = c;
+                    if (c === currentVal) opt.selected = true;
+                    el.appendChild(opt);
+                });
+            });
+        }
+
+        // --- 名簿処理 (メール/氏名/クラス/番号の柔軟自動判定) ---
+        function processRosterText(text) {
+            const lines = text.split(/\r?\n/);
+            let count = 0;
+            lines.forEach((line, index) => {
+                if (!line.trim()) return;
+                
+                if (index === 0 && (line.includes('メールアドレス') || line.includes('氏名') || line.toLowerCase().includes('email') || line.toLowerCase().includes('name') || line.includes('クラス') || line.includes('番号'))) {
+                    return;
+                }
+
+                let cols = line.split('\t');
+                if (cols.length < 2) cols = line.split(',');
+                if (cols.length < 2) cols = line.trim().split(/\s+/);
+
+                if (cols.length >= 2) {
+                    let email = '';
+                    let name = '';
+                    let className = '';
+                    let studentNo = null;
+
+                    // メールアドレス列を検索
+                    let emailColIdx = cols.findIndex(c => c.includes('@'));
+                    if (emailColIdx !== -1) {
+                        email = cols[emailColIdx].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                        cols.splice(emailColIdx, 1);
+                    }
+
+                    if (!email) return;
+
+                    cols = cols.map(c => c.replace(/^"(.*)"$/, '$1').trim()).filter(Boolean);
+
+                    cols.forEach(col => {
+                        if (!studentNo && /^\d{1,3}$/.test(col)) {
+                            studentNo = parseInt(col, 10);
+                        } else if (!className && (col.includes('組') || col.includes('年') || col.includes('クラス') || /^[1-9][A-Z]$/i.test(col) || /^[1-9]-[1-9]$/.test(col))) {
+                            className = col;
+                        } else if (!name) {
+                            name = col;
+                        } else if (!className) {
+                            className = col;
+                        }
+                    });
+
+                    if (!name && cols.length > 0) name = cols[0];
+                    if (!className) className = '1組';
+
+                    if (email && email.includes('@')) {
+                        roster[email] = {
+                            name: name || email,
+                            className: className,
+                            studentNo: studentNo || (Object.keys(roster).length + 1)
+                        };
+                        count++;
+                    }
+                }
+            });
+
+            updateAllClassDropdowns();
+            updateRosterUI();
+            saveToLocalStorage();
+            return count;
+        }
+
+        function processRosterPastedText() {
+            const text = document.getElementById('roster-paste-input').value;
+            if (!text.trim()) return;
+            const count = processRosterText(text);
+            document.getElementById('roster-paste-input').value = '';
+            alert(`${count}名の生徒名簿を登録しました！`);
+        }
+
+        function handleRosterFile(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const sheetName = workbook.SheetNames[0];
+                    const csvText = XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName]);
+                    const count = processRosterText(csvText);
+                    alert(`${count}名の生徒名簿を登録しました！`);
+                } catch (err) {
+                    alert('名簿ファイルの読み込みに失敗しました。');
+                }
+                e.target.value = '';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function updateRosterUI() {
+            const filterClass = document.getElementById('roster-class-filter') ? document.getElementById('roster-class-filter').value : 'all';
+            const students = getAllStudentsOrdered(filterClass);
+            const totalCount = getAllStudentsOrdered('all').length;
+            
+            document.getElementById('badge-roster-count').innerText = `${totalCount}名`;
+            document.getElementById('roster-table-count').innerText = students.length;
+
+            const tbody = document.getElementById('roster-table-body');
+            tbody.innerHTML = '';
+
+            if (students.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400">該当する名簿データがありません</td></tr>`;
+                return;
+            }
+
+            students.forEach(s => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-50';
+                tr.innerHTML = `
+                    <td class="p-2.5 text-center font-bold text-slate-400">${s.num}</td>
+                    <td class="p-2.5 text-center font-bold text-slate-700 bg-slate-50/50">${escapeHTML(s.className)}</td>
+                    <td class="p-2.5 text-center font-bold text-brand-700">${s.studentNo}番</td>
+                    <td class="p-2.5 font-bold">${escapeHTML(s.name)}</td>
+                    <td class="p-2.5 font-mono text-slate-600">${escapeHTML(s.email)}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function clearRoster() {
+            if (confirm('登録済みの名簿をすべて削除しますか？')) {
+                roster = {};
+                updateAllClassDropdowns();
+                updateRosterUI();
+                saveToLocalStorage();
+            }
+        }
+
+        // --- 授業データ管理 ---
+        function addNewLesson(title, switchActive = true) {
+            if (lessons.length >= 50) {
+                alert('作成できる授業の上限数は最大50回までです。');
+                return;
+            }
+
+            const lessonId = 'l_' + Date.now() + '_' + Math.random().toString(36).substr(2,4);
+            const newLesson = {
+                id: lessonId,
+                title: title || `第${lessons.length + 1}回 授業`,
+                keywords: ['CPU', '情報機器', 'ソフトウェア'],
+                charLevels: [{ min: 120, score: 6 }, { min: 80, score: 5 }, { min: 50, score: 4 }],
+                charDefaultScore: 1,
+                kwLevels: [{ count: 3, score: 6 }, { count: 2, score: 5 }, { count: 1, score: 3 }],
+                kwDefaultScore: 0,
+                gradeLevels: [{ minScore: 12, mark: 'A°' }, { minScore: 10, mark: 'A' }, { minScore: 8, mark: 'B' }, { minScore: 6, mark: 'C' }],
+                gradeDefaultMark: 'D',
+                responses: []
+            };
+
+            lessons.push(newLesson);
+            activeLessonId = lessonId;
+
+            saveToLocalStorage();
+
+            if (switchActive) {
+                renderLessonTabs();
+                renderActiveLessonUI();
+            }
+        }
+
+        function renderLessonTabs() {
+            const container = document.getElementById('lesson-tabs-container');
+            container.innerHTML = '';
+
+            lessons.forEach(l => {
+                const btn = document.createElement('button');
+                btn.className = `px-3.5 py-1.5 rounded-xl font-bold text-xs transition flex items-center gap-1.5 ${l.id === activeLessonId ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`;
+                btn.innerHTML = `<i class="fa-solid fa-bookmark"></i> <span>${escapeHTML(l.title)}</span> <span class="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">${l.responses.length}</span>`;
+                btn.onclick = () => { activeLessonId = l.id; renderLessonTabs(); renderActiveLessonUI(); };
+                container.appendChild(btn);
+            });
+        }
+
+        function getActiveLesson() {
+            return lessons.find(l => l.id === activeLessonId) || lessons[0];
+        }
+
+        function renderActiveLessonUI() {
+            renderLessonTabs();
+            const lesson = getActiveLesson();
+            if (!lesson) return;
+
+            document.getElementById('lesson-title-input').value = lesson.title;
+            document.getElementById('lesson-keywords').value = lesson.keywords.join(', ');
+
+            renderLessonRuleForms(lesson);
+            renderLessonResultsTable(lesson);
+        }
+
+        function updateCurrentLessonTitle(val) {
+            const lesson = getActiveLesson();
+            if (lesson) {
+                lesson.title = val || '無題の授業';
+                renderLessonTabs();
+                saveToLocalStorage();
+            }
+        }
+
+        function deleteCurrentLesson() {
+            if (lessons.length <= 1) {
+                alert('少なくとも1つの授業データが必要です。');
+                return;
+            }
+            if (confirm('この授業データを削除しますか？')) {
+                lessons = lessons.filter(l => l.id !== activeLessonId);
+                activeLessonId = lessons[0].id;
+                saveToLocalStorage();
+                renderActiveLessonUI();
+            }
+        }
+
+        function renderLessonRuleForms(lesson) {
+            const charContainer = document.getElementById('lesson-char-rules-list');
+            charContainer.innerHTML = '';
+            lesson.charLevels.forEach((lvl, idx) => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center gap-2';
+                div.innerHTML = `
+                    <input type="number" value="${lvl.min}" onchange="getActiveLesson().charLevels[${idx}].min=parseInt(this.value)||0; saveToLocalStorage();" class="w-16 p-1 border rounded text-center font-bold">
+                    <span>字以上 ➔</span>
+                    <input type="number" value="${lvl.score}" onchange="getActiveLesson().charLevels[${idx}].score=parseInt(this.value)||0; saveToLocalStorage();" class="w-12 p-1 border rounded text-center font-bold bg-blue-50">
+                    <span>点</span>
+                    <button onclick="getActiveLesson().charLevels.splice(${idx},1); renderLessonRuleForms(getActiveLesson()); saveToLocalStorage();" class="text-rose-500 font-bold ml-auto"><i class="fa-solid fa-xmark"></i></button>
+                `;
+                charContainer.appendChild(div);
+            });
+            document.getElementById('lesson-char-default-score').value = lesson.charDefaultScore;
+
+            const kwContainer = document.getElementById('lesson-kw-rules-list');
+            kwContainer.innerHTML = '';
+            lesson.kwLevels.forEach((lvl, idx) => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center gap-2';
+                div.innerHTML = `
+                    <input type="number" value="${lvl.count}" onchange="getActiveLesson().kwLevels[${idx}].count=parseInt(this.value)||0; saveToLocalStorage();" class="w-16 p-1 border rounded text-center font-bold">
+                    <span>個以上 ➔</span>
+                    <input type="number" value="${lvl.score}" onchange="getActiveLesson().kwLevels[${idx}].score=parseInt(this.value)||0; saveToLocalStorage();" class="w-12 p-1 border rounded text-center font-bold bg-emerald-50">
+                    <span>点</span>
+                    <button onclick="getActiveLesson().kwLevels.splice(${idx},1); renderLessonRuleForms(getActiveLesson()); saveToLocalStorage();" class="text-rose-500 font-bold ml-auto"><i class="fa-solid fa-xmark"></i></button>
+                `;
+                kwContainer.appendChild(div);
+            });
+            document.getElementById('lesson-kw-default-score').value = lesson.kwDefaultScore;
+
+            const gradeContainer = document.getElementById('lesson-grade-rules-list');
+            gradeContainer.innerHTML = '';
+            lesson.gradeLevels.forEach((lvl, idx) => {
+                const div = document.createElement('div');
+                div.className = 'bg-white p-2 rounded border border-amber-200 flex items-center justify-between gap-1';
+                div.innerHTML = `
+                    <span><input type="number" value="${lvl.minScore}" onchange="getActiveLesson().gradeLevels[${idx}].minScore=parseInt(this.value)||0; saveToLocalStorage();" class="w-10 p-0.5 border rounded text-center font-bold">点 ➔</span>
+                    <input type="text" value="${lvl.mark}" onchange="getActiveLesson().gradeLevels[${idx}].mark=this.value; saveToLocalStorage();" class="w-12 p-0.5 border rounded text-center font-black text-amber-600">
+                    <button onclick="getActiveLesson().gradeLevels.splice(${idx},1); renderLessonRuleForms(getActiveLesson()); saveToLocalStorage();" class="text-rose-500 font-bold"><i class="fa-solid fa-xmark"></i></button>
+                `;
+                gradeContainer.appendChild(div);
+            });
+            document.getElementById('lesson-grade-default-mark').value = lesson.gradeDefaultMark;
+        }
+
+        function addLessonCharRow() { const l = getActiveLesson(); l.charLevels.push({ min: 50, score: 2 }); renderLessonRuleForms(l); saveToLocalStorage(); }
+        function addLessonKwRow() { const l = getActiveLesson(); l.kwLevels.push({ count: 1, score: 1 }); renderLessonRuleForms(l); saveToLocalStorage(); }
+        function addLessonGradeRow() { const l = getActiveLesson(); l.gradeLevels.push({ minScore: 5, mark: 'C' }); renderLessonRuleForms(l); saveToLocalStorage(); }
+
+        function saveAndApplyLessonRules() {
+            const lesson = getActiveLesson();
+            lesson.keywords = document.getElementById('lesson-keywords').value.split(',').map(s => s.trim()).filter(Boolean);
+            lesson.charDefaultScore = parseInt(document.getElementById('lesson-char-default-score').value) || 1;
+            lesson.kwDefaultScore = parseInt(document.getElementById('lesson-kw-default-score').value) || 0;
+            lesson.gradeDefaultMark = document.getElementById('lesson-grade-default-mark').value || 'D';
+
+            lesson.charLevels.sort((a,b) => b.min - a.min);
+            lesson.kwLevels.sort((a,b) => b.count - a.count);
+            lesson.gradeLevels.sort((a,b) => b.minScore - a.minScore);
+
+            lesson.responses.forEach(r => evaluateSingleResponse(lesson, r, false));
+
+            saveToLocalStorage();
+            renderActiveLessonUI();
+            alert('ルールを保存して再採点しました！');
+        }
+
+        function evaluateSingleResponse(lesson, resp, forceResetManual = false) {
+            const cleanText = resp.text ? String(resp.text).trim() : '';
+            resp.charCount = cleanText.length;
+
+            let charScore = lesson.charDefaultScore;
+            for (let lvl of lesson.charLevels) {
+                if (resp.charCount >= lvl.min) { charScore = lvl.score; break; }
+            }
+
+            let foundKw = [];
+            lesson.keywords.forEach(kw => {
+                if (kw && cleanText.includes(kw)) foundKw.push(kw);
+            });
+            resp.kwCount = foundKw.length;
+
+            let kwScore = lesson.kwDefaultScore;
+            for (let lvl of lesson.kwLevels) {
+                if (resp.kwCount >= lvl.count) { kwScore = lvl.score; break; }
+            }
+
+            if (!resp.isManual || forceResetManual) {
+                resp.charScore = charScore;
+                resp.kwScore = kwScore;
+                resp.totalScore = charScore + kwScore;
+
+                let mark = lesson.gradeDefaultMark;
+                for (let lvl of lesson.gradeLevels) {
+                    if (resp.totalScore >= lvl.minScore) { mark = lvl.mark; break; }
+                }
+                resp.gradeMark = mark;
+            }
+        }
+
+        function handleLessonFile(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const sheetName = workbook.SheetNames[0];
+                    const csvText = XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName]);
+                    processLessonCSVText(csvText);
+                } catch (err) {
+                    alert('回答エクセルファイルの読み込みに失敗しました。');
+                }
+                e.target.value = '';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function processLessonPastedText() {
+            const text = document.getElementById('lesson-paste-input').value;
+            if (!text.trim()) return;
+            processLessonCSVText(text);
+            document.getElementById('lesson-paste-input').value = '';
+        }
+
+        function processLessonCSVText(csvText) {
+            const lesson = getActiveLesson();
+            const lines = csvText.split(/\r?\n/);
+            let imported = [];
+
+            lines.forEach((line, idx) => {
+                if (!line.trim()) return;
+                let cols = line.split('\t');
+                if (cols.length < 2) cols = line.split(',');
+
+                if (idx === 0 && (line.includes('タイムスタンプ') || line.includes('メールアドレス') || line.includes('ヒント'))) return;
+
+                let timestamp = '';
+                let email = '';
+                let text = '';
+
+                if (cols.length >= 3) {
+                    timestamp = cols[0].replace(/^"(.*)"$/, '$1').trim();
+                    email = cols[1].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                    text = cols[2].replace(/^"(.*)"$/, '$1').trim();
+                } else if (cols.length === 2) {
+                    email = cols[0].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                    text = cols[1].replace(/^"(.*)"$/, '$1').trim();
+                } else if (cols.length === 1) {
+                    email = `student_${idx}@school.ed.jp`;
+                    text = cols[0].replace(/^"(.*)"$/, '$1').trim();
+                }
+
+                if (text) {
+                    let respObj = {
+                        id: 'r_' + idx + '_' + Date.now() + '_' + Math.random().toString(36).substr(2,4),
+                        email: email,
+                        text: text,
+                        timestamp: timestamp,
+                        isManual: false
+                    };
+                    evaluateSingleResponse(lesson, respObj, true);
+                    imported.push(respObj);
+                }
+            });
+
+            if (imported.length > 0) {
+                lesson.responses = imported;
+                saveToLocalStorage();
+                renderActiveLessonUI();
+                alert(`${imported.length}件の回答を採点しました！`);
+            } else {
+                alert('有効な回答データが検出されませんでした。');
+            }
+        }
+
+        // --- 授業結果テーブル描画（クラス・出席番号対応＆重複回答検知） ---
+        function renderLessonResultsTable(lesson) {
+            const tbody = document.getElementById('lesson-results-table-body');
+            const alertBox = document.getElementById('duplicate-alert-box');
+            tbody.innerHTML = '';
+
+            if (!lesson.responses || lesson.responses.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-slate-400">この授業の回答データはまだありません</td></tr>`;
+                if (alertBox) alertBox.classList.add('hidden');
+                return;
+            }
+
+            const emailCounts = {};
+            lesson.responses.forEach(r => {
+                if (r.email) {
+                    emailCounts[r.email] = (emailCounts[r.email] || 0) + 1;
+                }
+            });
+
+            const dupEmails = Object.keys(emailCounts).filter(e => emailCounts[e] > 1);
+            const dupTotalCount = lesson.responses.length - Object.keys(emailCounts).length;
+
+            if (alertBox) {
+                if (dupEmails.length > 0) {
+                    alertBox.classList.remove('hidden');
+                    document.getElementById('dup-count-msg').innerHTML = `⚠️ <strong>${dupEmails.length}名</strong>（計 <strong>${dupTotalCount}件</strong>）の重複回答が検出されました！`;
+                } else {
+                    alertBox.classList.add('hidden');
+                }
+            }
+
+            const filterClass = document.getElementById('lesson-class-filter') ? document.getElementById('lesson-class-filter').value : 'all';
+            const students = getAllStudentsOrdered(filterClass);
+
+            if (students.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-slate-400">該当するクラスのデータがありません</td></tr>`;
+                return;
+            }
+
+            students.forEach((s) => {
+                const studentResps = lesson.responses.filter(item => item.email === s.email);
+                if (studentResps.length === 0) return;
+
+                const isDuplicate = studentResps.length > 1;
+
+                studentResps.forEach((r, idx) => {
+                    const tr = document.createElement('tr');
+                    
+                    if (isDuplicate) {
+                        tr.className = 'bg-rose-50/90 hover:bg-rose-100 transition border-l-4 border-rose-500';
+                    } else {
+                        tr.className = 'hover:bg-slate-50 transition';
+                    }
+
+                    const dupBadge = isDuplicate 
+                        ? `<span class="bg-rose-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded ml-1">重複 (${idx+1}/${studentResps.length})</span>` 
+                        : '';
+
+                    const timeStr = r.timestamp ? `<div class="text-[10px] text-slate-400 font-normal">${escapeHTML(r.timestamp)}</div>` : '';
+
+                    tr.innerHTML = `
+                        <td class="p-2.5 text-center font-bold text-slate-700 bg-slate-50/50">
+                            <div>${escapeHTML(s.className)}</div>
+                            <div class="text-brand-700 font-black">${s.studentNo}番</div>
+                        </td>
+                        <td class="p-2.5 font-bold">
+                            ${escapeHTML(s.name)} ${dupBadge}
+                            <div class="text-[11px] text-slate-400 font-normal">${escapeHTML(s.email)}</div>
+                            ${timeStr}
+                        </td>
+                        <td class="p-2.5 text-center"><span class="font-bold">${r.charCount}字</span> <span class="text-blue-600 font-bold">(${r.charScore}点)</span></td>
+                        <td class="p-2.5 text-center"><span class="font-bold">${r.kwCount}個</span> <span class="text-emerald-600 font-bold">(${r.kwScore}点)</span></td>
+                        <td class="p-2.5 text-center">
+                            <input type="number" value="${r.totalScore}" onchange="updateResponseManualScoreById('${r.id}', this.value)" class="w-14 p-1 border rounded text-center font-bold text-slate-800 bg-white"> 点
+                        </td>
+                        <td class="p-2.5 text-center">
+                            <input type="text" value="${escapeHTML(r.gradeMark)}" onchange="updateResponseManualGradeById('${r.id}', this.value)" class="w-14 p-1 border rounded text-center font-black text-brand-700 bg-amber-50">
+                        </td>
+                        <td class="p-2.5 text-slate-600 break-words">${escapeHTML(r.text)}</td>
+                        <td class="p-2.5 text-center">
+                            <button onclick="deleteSingleResponse('${r.id}')" title="この回答を削除" class="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-100 transition font-bold">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            });
+        }
+
+        function deleteSingleResponse(respId) {
+            const lesson = getActiveLesson();
+            if (!lesson) return;
+            if (confirm('この回答データを1件削除しますか？')) {
+                lesson.responses = lesson.responses.filter(r => r.id !== respId);
+                saveToLocalStorage();
+                renderActiveLessonUI();
+            }
+        }
+
+        function autoDeduplicateKeepLatest() {
+            const lesson = getActiveLesson();
+            if (!lesson || !lesson.responses || lesson.responses.length === 0) return;
+
+            if (!confirm('同じ生徒からの重複回答について、提出日時が最新の回答だけを残して古い回答を一括削除しますか？')) {
+                return;
+            }
+
+            const latestByEmail = {};
+            lesson.responses.forEach(r => {
+                if (!latestByEmail[r.email]) {
+                    latestByEmail[r.email] = r;
+                } else {
+                    const existing = latestByEmail[r.email];
+                    if (r.timestamp && existing.timestamp) {
+                        if (new Date(r.timestamp) >= new Date(existing.timestamp)) {
+                            latestByEmail[r.email] = r;
+                        }
+                    } else {
+                        latestByEmail[r.email] = r; 
+                    }
+                }
+            });
+
+            const beforeCount = lesson.responses.length;
+            lesson.responses = Object.values(latestByEmail);
+            const removedCount = beforeCount - lesson.responses.length;
+
+            saveToLocalStorage();
+            renderActiveLessonUI();
+            alert(`重複していた ${removedCount} 件の古い回答を削除し、最新回答のみに整理しました！`);
+        }
+
+        function updateResponseManualScoreById(respId, val) {
+            const lesson = getActiveLesson();
+            if (lesson) {
+                const resp = lesson.responses.find(r => r.id === respId);
+                if (resp) {
+                    resp.totalScore = parseInt(val) || 0;
+                    resp.isManual = true;
+                    saveToLocalStorage();
+                }
+            }
+        }
+
+        function updateResponseManualGradeById(respId, val) {
+            const lesson = getActiveLesson();
+            if (lesson) {
+                const resp = lesson.responses.find(r => r.id === respId);
+                if (resp) {
+                    resp.gradeMark = val;
+                    resp.isManual = true;
+                    saveToLocalStorage();
+                }
+            }
+        }
+
+        // --- 複数授業 点数基準総合評価 (クラス絞り込み対応) ---
+        function renderSummaryTable() {
+            document.getElementById('summary-mode-select').value = summaryMode;
+            renderSummaryRuleForms();
+
+            const head = document.getElementById('summary-table-head');
+            const tbody = document.getElementById('summary-table-body');
+
+            let headHtml = `<tr><th class="p-2.5 w-16 text-center">クラス/番号</th><th class="p-2.5">氏名 (メールアドレス)</th>`;
+            lessons.forEach(l => {
+                headHtml += `<th class="p-2.5 text-center">${escapeHTML(l.title)}</th>`;
+            });
+            headHtml += `<th class="p-2.5 text-center bg-blue-50">累計合計点</th>`;
+            headHtml += `<th class="p-2.5 text-center bg-blue-50">平均点</th>`;
+            headHtml += `<th class="p-2.5 text-center bg-amber-100">総合評価</th></tr>`;
+            head.innerHTML = headHtml;
+
+            const filterClass = document.getElementById('summary-class-filter') ? document.getElementById('summary-class-filter').value : 'all';
+            const students = getAllStudentsOrdered(filterClass);
+            tbody.innerHTML = '';
+
+            if (students.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="${lessons.length + 5}" class="p-4 text-center text-slate-400">該当する生徒データがありません</td></tr>`;
+                return;
+            }
+
+            students.forEach(s => {
+                let studentScores = [];
+                let attendedCount = 0;
+
+                let trHtml = `<tr class="hover:bg-slate-50"><td class="p-2.5 text-center font-bold text-slate-700 bg-slate-50/50"><div>${escapeHTML(s.className)}</div><div class="text-brand-700 font-black">${s.studentNo}番</div></td><td class="p-2.5 font-bold">${escapeHTML(s.name)} <span class="text-slate-400 font-normal">(${s.email})</span></td>`;
+
+                lessons.forEach(l => {
+                    const resps = l.responses.filter(r => r.email === s.email);
+                    const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+
+                    if (resp) {
+                        studentScores.push(resp.totalScore);
+                        attendedCount++;
+                        trHtml += `<td class="p-2.5 text-center"><span class="font-bold text-slate-800">${resp.totalScore}点</span> <span class="text-xs text-brand-700 bg-brand-50 px-1.5 py-0.5 rounded border border-brand-200 font-bold ml-1">${escapeHTML(resp.gradeMark)}</span></td>`;
+                    } else {
+                        trHtml += `<td class="p-2.5 text-center text-slate-300">-</td>`;
+                    }
+                });
+
+                const totalScore = studentScores.reduce((a, b) => a + b, 0);
+                const avgScore = attendedCount > 0 ? (totalScore / attendedCount).toFixed(1) : 0;
+                const finalMark = calculateOverallGradeByScore(totalScore, parseFloat(avgScore));
+
+                trHtml += `<td class="p-2.5 text-center bg-blue-50/50 font-black text-slate-800 text-sm">${totalScore} 点</td>`;
+                trHtml += `<td class="p-2.5 text-center bg-blue-50/50 font-bold text-slate-700 text-xs">${avgScore} 点</td>`;
+                trHtml += `<td class="p-2.5 text-center bg-amber-50 font-black text-amber-700 text-sm"><span class="bg-amber-100 border border-amber-300 px-3 py-1 rounded-xl">${escapeHTML(finalMark)}</span></td></tr>`;
+
+                tbody.innerHTML += trHtml;
+            });
+        }
+
+        function calculateOverallGradeByScore(totalScore, avgScore) {
+            const targetVal = summaryMode === 'total' ? totalScore : avgScore;
+            const sortedRules = [...summaryRules].sort((a, b) => b.minScore - a.minScore);
+            for (let rule of sortedRules) {
+                if (targetVal >= rule.minScore) return rule.mark;
+            }
+            return summaryDefaultMark;
+        }
+
+        function switchSummaryMode(mode) {
+            summaryMode = mode;
+            saveToLocalStorage();
+            renderSummaryTable();
+        }
+
+        function renderSummaryRuleForms() {
+            const container = document.getElementById('summary-rules-container');
+            container.innerHTML = '';
+            const unitStr = summaryMode === 'total' ? '合計' : '平均';
+
+            summaryRules.sort((a, b) => b.minScore - a.minScore);
+
+            summaryRules.forEach((rule, idx) => {
+                const div = document.createElement('div');
+                div.className = 'bg-white p-3 rounded-xl border border-amber-200 flex flex-col gap-1.5';
+                div.innerHTML = `
+                    <div class="flex justify-between items-center">
+                        <span class="font-bold text-slate-700">${unitStr} <input type="number" value="${rule.minScore}" onchange="summaryRules[${idx}].minScore=parseFloat(this.value)||0; saveToLocalStorage();" class="w-14 p-1 border rounded text-center font-bold"> 点以上</span>
+                        <button onclick="summaryRules.splice(${idx},1); renderSummaryTable(); saveToLocalStorage();" class="text-rose-500 hover:text-rose-700 text-xs font-bold"><i class="fa-solid fa-trash-can"></i> 削除</button>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-slate-400">総合評価記号:</span>
+                        <input type="text" value="${rule.mark}" onchange="summaryRules[${idx}].mark=this.value; saveToLocalStorage();" class="w-full p-1 border border-slate-300 rounded text-center font-black text-amber-600">
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+
+            document.getElementById('summary-rule-default-mark').value = summaryDefaultMark;
+        }
+
+        function addSummaryRuleRow() {
+            const lastMin = summaryRules.length > 0 ? summaryRules[summaryRules.length - 1].minScore : 10;
+            summaryRules.push({ minScore: Math.max(0, lastMin - 4), mark: 'New' });
+            saveToLocalStorage();
+            renderSummaryTable();
+        }
+
+        function saveSummaryRulesAndRecalculate() {
+            summaryDefaultMark = document.getElementById('summary-rule-default-mark').value || 'D';
+            saveToLocalStorage();
+            renderSummaryTable();
+            alert('点数判定ルールを保存して総合評価を更新しました！');
+        }
+
+        // --- 出席番号範囲パース ---
+        function parseRangeString(rangeStr, maxNum) {
+            if (!rangeStr || !rangeStr.trim()) {
+                return null; // 全番号許可
+            }
+
+            let resultNumbers = new Set();
+            const parts = rangeStr.split(',');
+
+            parts.forEach(part => {
+                part = part.trim();
+                if (part.includes('-')) {
+                    const [start, end] = part.split('-').map(n => parseInt(n.trim(), 10));
+                    if (!isNaN(start) && !isNaN(end)) {
+                        for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+                            resultNumbers.add(i);
+                        }
+                    }
+                } else {
+                    const num = parseInt(part, 10);
+                    if (!isNaN(num)) {
+                        resultNumbers.add(num);
+                    }
+                }
+            });
+
+            return resultNumbers;
+        }
+
+        function onPrintModeChanged() {
+            const mode = document.getElementById('print-mode-select').value;
+            const btnText = document.getElementById('excel-btn-text');
+            if (mode === 'student-cards') {
+                btnText.textContent = '生徒用 Excel一括出力 (1人1シート)';
+            } else {
+                btnText.textContent = '教員目視採点シート Excel出力';
+            }
+            renderPrintContent();
+        }
+
+        function renderPrintContent() {
+            const mode = document.getElementById('print-mode-select').value;
+            const classFilter = document.getElementById('print-class-filter') ? document.getElementById('print-class-filter').value : 'all';
+            const rangeStr = document.getElementById('print-range-input').value;
+            const container = document.getElementById('print-display-container');
+            container.innerHTML = '';
+
+            const lessonSelectBox = document.getElementById('teacher-lesson-select-box');
+            const lessonSelect = document.getElementById('teacher-lesson-select');
+            
+            if (mode === 'teacher-eval') {
+                lessonSelectBox.classList.remove('opacity-50', 'pointer-events-none');
+                
+                const currentVal = lessonSelect.value;
+                lessonSelect.innerHTML = '';
+                lessons.forEach(l => {
+                    const opt = document.createElement('option');
+                    opt.value = l.id;
+                    opt.textContent = l.title;
+                    if (l.id === currentVal) opt.selected = true;
+                    lessonSelect.appendChild(opt);
+                });
+            } else {
+                lessonSelectBox.classList.add('opacity-50', 'pointer-events-none');
+            }
+
+            let targetStudents = getAllStudentsOrdered(classFilter);
+
+            if (targetStudents.length === 0) {
+                container.innerHTML = `<p class="text-center text-slate-400 font-bold py-12">登録された生徒・成績データがありません</p>`;
+                return;
+            }
+
+            const targetNumsSet = parseRangeString(rangeStr, targetStudents.length);
+            if (targetNumsSet !== null) {
+                targetStudents = targetStudents.filter(s => targetNumsSet.has(s.studentNo));
+            }
+
+            if (targetStudents.length === 0) {
+                container.innerHTML = `<p class="text-center text-rose-500 font-bold py-12">指定された条件の生徒が見つかりませんでした。</p>`;
+                return;
+            }
+
+            if (mode === 'student-cards') {
+                renderStudentA4Reports(targetStudents, container);
+            } else {
+                renderTeacherEvalSheets(targetStudents, container);
+            }
+        }
+
+        // 生徒用 A4個人成績表 (A4 1枚厳密収容)
+        function renderStudentA4Reports(students, container) {
+            const totalLessonsCount = lessons.length;
+
+            students.forEach((s) => {
+                let studentScores = [];
+                let attendedCount = 0;
+                let lessonResults = [];
+
+                lessons.forEach((l) => {
+                    const resps = l.responses.filter(r => r.email === s.email);
+                    const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+
+                    if (resp) {
+                        studentScores.push(resp.totalScore);
+                        attendedCount++;
+                        lessonResults.push({ title: l.title, mark: resp.gradeMark, score: resp.totalScore, text: resp.text });
+                    } else {
+                        lessonResults.push({ title: l.title, mark: '-', score: 0, text: '未回答' });
+                    }
+                });
+
+                const totalScore = studentScores.reduce((a, b) => a + b, 0);
+                const avgScore = attendedCount > 0 ? (totalScore / attendedCount).toFixed(1) : 0;
+                const finalMark = calculateOverallGradeByScore(totalScore, parseFloat(avgScore));
+
+                let numCols = 1;
+                if (totalLessonsCount > 36) numCols = 4;
+                else if (totalLessonsCount > 22) numCols = 3;
+                else if (totalLessonsCount > 10) numCols = 2;
+
+                let totalCharCount = lessonResults.reduce((sum, item) => sum + (item.text ? item.text.length : 0), 0);
+                let maxCharCount = Math.max(...lessonResults.map(item => item.text ? item.text.length : 0), 0);
+
+                let fontStyleClass = "text-[9.5pt] leading-snug";
+                let paddingClass = "p-1.5";
+                let titleFontClass = "text-[9.5pt]";
+
+                if (totalCharCount > 2500 || maxCharCount > 250 || totalLessonsCount > 30) {
+                    fontStyleClass = "text-[6.5pt] leading-[1.12]";
+                    paddingClass = "p-0.5";
+                    titleFontClass = "text-[7pt]";
+                } else if (totalCharCount > 1200 || maxCharCount > 150 || totalLessonsCount > 18) {
+                    fontStyleClass = "text-[7.5pt] leading-tight";
+                    paddingClass = "p-1";
+                    titleFontClass = "text-[8pt]";
+                } else if (totalCharCount > 600 || maxCharCount > 80 || totalLessonsCount > 10) {
+                    fontStyleClass = "text-[8.5pt] leading-tight";
+                    paddingClass = "p-1";
+                    titleFontClass = "text-[8.5pt]";
+                }
+
+                let itemsPerCol = Math.ceil(totalLessonsCount / numCols);
+                let colsHtml = '';
+
+                for (let c = 0; c < numCols; c++) {
+                    let start = c * itemsPerCol;
+                    let end = Math.min(start + itemsPerCol, totalLessonsCount);
+                    let slice = lessonResults.slice(start, end);
+
+                    if (slice.length === 0) continue;
+
+                    let rowsHtml = slice.map((item) => `
+                        <tr class="border-b border-slate-200">
+                            <td class="${paddingClass} font-bold ${titleFontClass} text-slate-700 truncate max-w-[100px]">${escapeHTML(item.title)}</td>
+                            <td class="${paddingClass} text-center font-black ${titleFontClass} text-brand-700 bg-blue-50/50">${escapeHTML(item.mark)}</td>
+                            <td class="${paddingClass} text-slate-800 ${fontStyleClass} break-words whitespace-pre-wrap">${escapeHTML(item.text)}</td>
+                        </tr>
+                    `).join('');
+
+                    colsHtml += `
+                        <div class="flex-1">
+                            <table class="w-full border-collapse border border-slate-300 text-left">
+                                <thead>
+                                    <tr class="bg-slate-100 border-b border-slate-300 ${titleFontClass} font-bold text-slate-700">
+                                        <th class="${paddingClass} w-1/4">授業タイトル</th>
+                                        <th class="${paddingClass} w-1/12 text-center">評価</th>
+                                        <th class="${paddingClass} w-2/3">振り返り記述内容</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rowsHtml}</tbody>
+                            </table>
+                        </div>
+                    `;
+                }
+
+                const pageDiv = document.createElement('div');
+                pageDiv.className = 'student-a4-page bg-white p-4 rounded-2xl shadow-sm border border-slate-300 space-y-2';
+
+                pageDiv.innerHTML = `
+                    <div class="space-y-2">
+                        <div class="flex justify-between items-end border-b-2 border-slate-800 pb-1.5">
+                            <div class="flex items-center gap-3">
+                                <span class="bg-slate-800 text-white font-black text-sm px-3 py-1 rounded-lg">${escapeHTML(s.className)} ${s.studentNo}番</span>
+                                <div>
+                                    <span class="text-[10px] text-slate-500 font-bold block">学習振り返り 個人成績表</span>
+                                    <h2 class="text-lg sm:text-xl font-black text-slate-900">${escapeHTML(s.name)} <span class="text-xs font-normal text-slate-500">（${escapeHTML(s.email)}）</span></h2>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 bg-amber-50 border-2 border-amber-300 px-3 py-1 rounded-xl">
+                                <span class="text-xs font-bold text-amber-900">総合評価</span>
+                                <span class="text-2xl font-black text-amber-600">${escapeHTML(finalMark)}</span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h4 class="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                                <i class="fa-solid fa-list-check text-brand-600"></i> 各授業での評価記録 (全${totalLessonsCount}回)
+                            </h4>
+                            <div class="flex gap-2">
+                                ${colsHtml}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="border-t border-slate-200 pt-1 text-[9px] text-slate-400 text-right">
+                        <span>発行日: ${new Date().toLocaleDateString('ja-JP')}</span>
+                    </div>
+                `;
+
+                container.appendChild(pageDiv);
+            });
+        }
+
+        // 教員用 目視採点シート
+        function renderTeacherEvalSheets(students, container) {
+            const lessonSelect = document.getElementById('teacher-lesson-select');
+            const targetLessonId = lessonSelect.value || (lessons[0] ? lessons[0].id : null);
+            const lesson = lessons.find(l => l.id === targetLessonId);
+
+            if (!lesson) {
+                container.innerHTML = `<p class="text-center text-slate-400 font-bold py-12">選択された授業データがありません</p>`;
+                return;
+            }
+
+            const pageSize = 10;
+            for (let i = 0; i < students.length; i += pageSize) {
+                const group = students.slice(i, i + pageSize);
+
+                let groupMaxChar = Math.max(...group.map(s => {
+                    const resps = lesson.responses.filter(item => item.email === s.email);
+                    const r = resps.length > 0 ? resps[resps.length - 1] : null;
+                    return r && r.text ? r.text.length : 0;
+                }), 0);
+
+                let textFontClass = "text-xs leading-relaxed";
+                let cellPadding = "p-2";
+
+                if (groupMaxChar > 150) {
+                    textFontClass = "text-[7.5pt] leading-tight";
+                    cellPadding = "p-1";
+                } else if (groupMaxChar > 80) {
+                    textFontClass = "text-[8.5pt] leading-snug";
+                    cellPadding = "p-1.5";
+                }
+
+                let rowsHtml = group.map(s => {
+                    const resps = lesson.responses.filter(r => r.email === s.email);
+                    const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+
+                    const text = resp ? resp.text : '（未回答）';
+                    const mark = resp ? resp.gradeMark : '-';
+
+                    return `
+                        <tr class="border-b border-slate-300">
+                            <td class="${cellPadding} text-center font-bold text-slate-700 bg-slate-50 w-20 text-xs">${escapeHTML(s.className)}<br><span class="text-brand-700">${s.studentNo}番</span></td>
+                            <td class="${cellPadding} font-bold w-28 text-xs">${escapeHTML(s.name)}</td>
+                            <td class="${cellPadding} text-slate-800 ${textFontClass} break-words whitespace-pre-wrap">${escapeHTML(text)}</td>
+                            <td class="${cellPadding} text-center font-black text-brand-700 w-12 bg-blue-50/50 text-xs">${escapeHTML(mark)}</td>
+                            <td class="${cellPadding} w-16 text-center">
+                                <div class="w-full h-7 border border-dashed border-slate-400 rounded"></div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                const sheetDiv = document.createElement('div');
+                sheetDiv.className = 'teacher-eval-page bg-white p-4 rounded-2xl shadow-sm border border-slate-300 space-y-2';
+
+                sheetDiv.innerHTML = `
+                    <div class="flex justify-between items-center border-b-2 border-slate-800 pb-1.5">
+                        <div>
+                            <span class="text-xs font-bold text-slate-500">【教員用 目視採点シート】</span>
+                            <h3 class="text-base font-black text-slate-900">${escapeHTML(lesson.title)}</h3>
+                        </div>
+                        <div class="text-xs font-bold text-slate-600">
+                            対象: ${group[0].className} ${group[0].studentNo}番 〜 ${group[group.length - 1].className} ${group[group.length - 1].studentNo}番 (${group.length}名 / A4 1枚)
+                        </div>
+                    </div>
+
+                    <table class="w-full border-collapse border border-slate-400 text-left">
+                        <thead>
+                            <tr class="bg-slate-100 border-b border-slate-400 text-xs font-bold text-slate-700">
+                                <th class="p-1.5 text-center">クラス/番号</th>
+                                <th class="p-1.5">氏名</th>
+                                <th class="p-1.5">振り返り記述内容</th>
+                                <th class="p-1.5 text-center">自動</th>
+                                <th class="p-1.5 text-center">採点欄</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                `;
+
+                container.appendChild(sheetDiv);
+            }
+        }
+
+        // --- Excel (.xlsx) 出力分岐ファンクション ---
+        function handleExcelExport() {
+            const mode = document.getElementById('print-mode-select').value;
+            if (mode === 'student-cards') {
+                exportStudentExcelSheets();
+            } else {
+                exportTeacherExcelSheet();
+            }
+        }
+
+        // 生徒向け：4列構造・A4縦1×1ページ完全収容で生徒1人1シートExcel一括出力
+        function exportStudentExcelSheets() {
+            const classFilter = document.getElementById('print-class-filter') ? document.getElementById('print-class-filter').value : 'all';
+            let targetStudents = getAllStudentsOrdered(classFilter);
+            const rangeStr = document.getElementById('print-range-input').value;
+
+            const targetNumsSet = parseRangeString(rangeStr, targetStudents.length);
+            if (targetNumsSet !== null) {
+                targetStudents = targetStudents.filter(s => targetNumsSet.has(s.studentNo));
+            }
+
+            if (targetStudents.length === 0) {
+                alert("出力対象の生徒データがありません。");
+                return;
+            }
+
+            const wb = XLSX.utils.book_new();
+
+            targetStudents.forEach(s => {
+                let studentScores = [];
+                let attendedCount = 0;
+                let lessonRows = [];
+
+                lessons.forEach(l => {
+                    const resps = l.responses.filter(r => r.email === s.email);
+                    const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+
+                    if (resp) {
+                        studentScores.push(resp.totalScore);
+                        attendedCount++;
+                        lessonRows.push([l.title, resp.gradeMark, resp.totalScore, resp.text]);
+                    } else {
+                        lessonRows.push([l.title, "-", 0, "未回答"]);
+                    }
+                });
+
+                const totalScore = studentScores.reduce((a, b) => a + b, 0);
+                const avgScore = attendedCount > 0 ? (totalScore / attendedCount).toFixed(1) : 0;
+                const finalMark = calculateOverallGradeByScore(totalScore, parseFloat(avgScore));
+
+                // 4列（A, B, C, D）に統一配置したレイアウトデータ
+                const rows = [
+                    ["学習振り返り 個人成績表", "", "", ""],
+                    ["クラス", s.className, "出席番号", `${s.studentNo}番`],
+                    ["氏名", s.name, "メールアドレス", s.email],
+                    ["総合評価", finalMark, "累計点 / 平均点", `${totalScore}点 / ${avgScore}点`],
+                    [],
+                    ["授業タイトル", "評価記号", "獲得点数", "振り返り記述内容"]
+                ];
+
+                lessonRows.forEach(r => rows.push(r));
+
+                const ws = XLSX.utils.aoa_to_sheet(rows);
+
+                // タイトル行（A1:D1）をセル結合
+                ws['!merges'] = [
+                    { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }
+                ];
+
+                // --- 4列の列幅最適化 ---
+                ws['!cols'] = [
+                    { wch: 26 }, // Column A: 授業タイトル
+                    { wch: 10 }, // Column B: 評価記号
+                    { wch: 10 }, // Column C: 獲得点数
+                    { wch: 58 }  // Column D: 振り返り記述内容
+                ];
+
+                // --- 印刷設定 (A4縦 1ページ×1ページ完全自動収容) ---
+                ws['!pageSetup'] = {
+                    paperSize: 9,           // A4サイズ
+                    orientation: 'portrait',// 縦向き
+                    fitToWidth: 1,          // 横幅1ページに収める
+                    fitToHeight: 1,         // 縦高さ1ページに収める
+                    fitToPage: true
+                };
+                ws['!margins'] = { left: 0.4, right: 0.4, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 };
+                ws['!sheetViews'] = [{ showGridLines: true }];
+
+                // シート名: クラス_番号_氏名
+                let rawSheetName = `${s.className || '1組'}_${String(s.studentNo || s.num).padStart(2, '0')}_${s.name}`;
+                let sheetName = rawSheetName.replace(/[\\\/\?\*\[\]:]/g, '_').substring(0, 31);
+                if (!sheetName.trim()) sheetName = `Student_${s.studentNo}`;
+
+                let uniqueSheetName = sheetName;
+                let dupCounter = 1;
+                while (wb.SheetNames.includes(uniqueSheetName)) {
+                    uniqueSheetName = `${sheetName.substring(0, 26)}_${dupCounter++}`;
+                }
+
+                XLSX.utils.book_append_sheet(wb, ws, uniqueSheetName);
+            });
+
+            XLSX.writeFile(wb, `生徒別個人成績表_${classFilter==='all'?'全クラス':classFilter}_${targetStudents.length}名.xlsx`);
+        }
+
+        // 教員確認向け：目視採点シートExcel出力
+        function exportTeacherExcelSheet() {
+            const lessonSelect = document.getElementById('teacher-lesson-select');
+            const targetLessonId = lessonSelect ? lessonSelect.value : (lessons[0] ? lessons[0].id : null);
+            const lesson = lessons.find(l => l.id === targetLessonId);
+
+            if (!lesson) {
+                alert("選択された授業がありません。");
+                return;
+            }
+
+            const classFilter = document.getElementById('print-class-filter') ? document.getElementById('print-class-filter').value : 'all';
+            let targetStudents = getAllStudentsOrdered(classFilter);
+            const rangeStr = document.getElementById('print-range-input').value;
+
+            const targetNumsSet = parseRangeString(rangeStr, targetStudents.length);
+            if (targetNumsSet !== null) {
+                targetStudents = targetStudents.filter(s => targetNumsSet.has(s.studentNo));
+            }
+
+            const rows = [
+                ["【教員用 目視採点シート】", lesson.title],
+                ["出力クラス:", classFilter === 'all' ? '全クラス' : classFilter, "出力日時:", new Date().toLocaleString('ja-JP')],
+                [],
+                ["通しNo", "クラス", "出席番号", "氏名", "メールアドレス", "文字数", "KW数", "自動点数", "自動評価", "振り返り記述内容", "教員採点メモ"]
+            ];
+
+            targetStudents.forEach(s => {
+                const resps = lesson.responses.filter(r => r.email === s.email);
+                const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+                if (resp) {
+                    rows.push([
+                        s.num,
+                        s.className,
+                        s.studentNo,
+                        s.name,
+                        s.email,
+                        resp.charCount,
+                        resp.kwCount,
+                        resp.totalScore,
+                        resp.gradeMark,
+                        resp.text,
+                        ""
+                    ]);
+                } else {
+                    rows.push([s.num, s.className, s.studentNo, s.name, s.email, 0, 0, 0, "-", "（未回答）", ""]);
+                }
+            });
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.aoa_to_sheet(rows);
+
+            // --- 列幅最適化 ---
+            ws['!cols'] = [
+                { wch: 8 },  // 通しNo
+                { wch: 12 }, // クラス
+                { wch: 10 }, // 出席番号
+                { wch: 16 }, // 氏名
+                { wch: 24 }, // メールアドレス
+                { wch: 8 },  // 文字数
+                { wch: 8 },  // KW数
+                { wch: 10 }, // 自動点数
+                { wch: 10 }, // 自動評価
+                { wch: 55 }, // 振り返り記述内容
+                { wch: 18 }  // 教員採点メモ
+            ];
+
+            // --- 印刷設定 (A4横 幅1ページ自動収容) ---
+            ws['!pageSetup'] = {
+                paperSize: 9,            // A4サイズ
+                orientation: 'landscape',// 横向き
+                fitToWidth: 1,           // 横幅を1ページに収める
+                fitToHeight: 0,          // 縦高さは自動改ページ
+                fitToPage: true
+            };
+            ws['!margins'] = { left: 0.4, right: 0.4, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 };
+            ws['!sheetViews'] = [{ showGridLines: true }];
+
+            let safeTitle = lesson.title.replace(/[\\\/\?\*\[\]:]/g, '_').substring(0, 31);
+            XLSX.utils.book_append_sheet(wb, ws, safeTitle || "目視採点シート");
+            XLSX.writeFile(wb, `${lesson.title}_目視採点シート_${classFilter==='all'?'全クラス':classFilter}.xlsx`);
+        }
+
+        // --- 全データJSON保存 ＆ 復元機能 ---
+        function saveAllDataToFile() {
+            const dataObj = {
+                roster: roster,
+                lessons: lessons,
+                summaryMode: summaryMode,
+                summaryRules: summaryRules,
+                summaryDefaultMark: summaryDefaultMark
+            };
+
+            const jsonStr = JSON.stringify(dataObj, null, 2);
+            const blob = new Blob([jsonStr], { type: 'application/json' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `自動成績ツール全データ_${new Date().toISOString().slice(0,10)}.json`;
+            link.click();
+        }
+
+        function restoreAllDataFromFile(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const dataObj = JSON.parse(evt.target.result);
+                    if (dataObj.roster) roster = dataObj.roster;
+                    if (dataObj.lessons) lessons = dataObj.lessons;
+                    if (dataObj.summaryMode) summaryMode = dataObj.summaryMode;
+                    if (dataObj.summaryRules) summaryRules = dataObj.summaryRules;
+                    if (dataObj.summaryDefaultMark) summaryDefaultMark = dataObj.summaryDefaultMark;
+
+                    if (lessons.length > 0) activeLessonId = lessons[0].id;
+
+                    saveToLocalStorage();
+                    updateAllClassDropdowns();
+                    updateRosterUI();
+                    renderLessonTabs();
+                    renderActiveLessonUI();
+                    alert('保存データを復元しました！');
+                } catch (err) {
+                    alert('ファイルの復元に失敗しました。');
+                }
+                e.target.value = '';
+            };
+            reader.readAsText(file);
+        }
+
+        // --- 400名分(4クラス)テストデータ生成 ---
+        function load400SampleData() {
+            roster = {};
+            const classes = ["1年1組", "1年2組", "1年3組", "1年4組"];
+            let names = ["相田 翔太", "石井 葵", "伊藤 健太", "上野 結衣", "遠藤 拓海", "太田 陽菜", "加藤 陸", "佐藤 蓮"];
+            
+            let count = 1;
+            for (let c = 0; c < 4; c++) {
+                let className = classes[c];
+                for (let num = 1; num <= 100; num++) {
+                    let email = `s2026${String(count).padStart(3, '0')}@school.ed.jp`;
+                    let name = names[num % names.length] + ` (${num})`;
+                    roster[email] = {
+                        name: name,
+                        className: className,
+                        studentNo: num
+                    };
+                    count++;
+                }
+            }
+            updateAllClassDropdowns();
+            updateRosterUI();
+
+            lessons = [];
+            addNewLesson("第1回：CPUと情報機器", false);
+            addNewLesson("第2回：ソフトウェアとOS", false);
+            addNewLesson("第3回：ネットワークの仕組み", false);
+
+            const keywordsList = [
+                ["CPU", "情報機器", "処理"],
+                ["ソフトウェア", "OS", "アプリ"],
+                ["ネットワーク", "パケット", "ルーター"]
+            ];
+
+            lessons.forEach((l, idx) => {
+                l.keywords = keywordsList[idx];
+                let totalStudents = Object.keys(roster);
+                totalStudents.forEach((email, sIdx) => {
+                    let text = (sIdx % (idx + 2) === 0)
+                        ? `第${idx+1}回の授業振り返りです。${l.keywords.join('や')}について深く探究することができました。`
+                        : `第${idx+1}回の内容を理解しました。`;
+                    let resp = { id: `r${idx}_${sIdx}`, email: email, text: text, timestamp: "2026/10/14 10:00:00", isManual: false };
+                    evaluateSingleResponse(l, resp, true);
+                    l.responses.push(resp);
+                });
+
+                if (idx === 0) {
+                    let dupResp = {
+                        id: `r_dup_1`,
+                        email: `s2026001@school.ed.jp`,
+                        text: `【訂正再送信】第1回の内容をさらに詳しくまとめたのでこちらを提出します。`,
+                        timestamp: "2026/10/14 11:30:00",
+                        isManual: false
+                    };
+                    evaluateSingleResponse(l, dupResp, true);
+                    l.responses.push(dupResp);
+                }
+            });
+
+            activeLessonId = lessons[0].id;
+            saveToLocalStorage();
+            switchTab('lessons');
+            alert('名簿および3回分（4クラス・計400名・重複あり）のテストデータをセットしました！');
+        }
+
+        // --- CSV出力関数群 ---
+        function exportCurrentLessonCSV(type) {
+            const lesson = getActiveLesson();
+            if (!lesson || lesson.responses.length === 0) { alert('出力するデータがありません'); return; }
+
+            const filterClass = document.getElementById('lesson-class-filter') ? document.getElementById('lesson-class-filter').value : 'all';
+            const students = getAllStudentsOrdered(filterClass);
+            let csv = "\uFEFF";
+
+            if (type === 'teacher') {
+                csv += "通し番号,クラス,出席番号,氏名,メールアドレス,文字数,文字数点,キーワード数,キーワード点,合計点,評価記号,振り返り記述内容\n";
+                students.forEach(s => {
+                    const resps = lesson.responses.filter(item => item.email === s.email);
+                    const r = resps.length > 0 ? resps[resps.length - 1] : null;
+                    if (r) {
+                        csv += `${s.num},"${s.className}",${s.studentNo},"${s.name}","${s.email}",${r.charCount},${r.charScore},${r.kwCount},${r.kwScore},${r.totalScore},"${r.gradeMark}","${r.text.replace(/"/g, '""')}"\n`;
+                    }
+                });
+            } else {
+                csv += "通し番号,クラス,出席番号,氏名,メールアドレス,評価記号,振り返り記述内容\n";
+                students.forEach(s => {
+                    const resps = lesson.responses.filter(item => item.email === s.email);
+                    const r = resps.length > 0 ? resps[resps.length - 1] : null;
+                    if (r) {
+                        csv += `${s.num},"${s.className}",${s.studentNo},"${s.name}","${s.email}","${r.gradeMark}","${r.text.replace(/"/g, '""')}"\n`;
+                    }
+                });
+            }
+
+            downloadBlob(csv, `${lesson.title}_${filterClass==='all'?'全クラス':filterClass}_${type==='teacher'?'教員詳細':'生徒記号'}.csv`);
+        }
+
+        function exportSummaryCSV(type) {
+            const filterClass = document.getElementById('summary-class-filter') ? document.getElementById('summary-class-filter').value : 'all';
+            const students = getAllStudentsOrdered(filterClass);
+
+            let csv = "\uFEFF通し番号,クラス,出席番号,氏名,メールアドレス,";
+            lessons.forEach(l => { csv += `"${l.title}",`; });
+            csv += "累計点数,平均点数,総合評価\n";
+
+            students.forEach(s => {
+                csv += `${s.num},"${s.className}",${s.studentNo},"${s.name}","${s.email}",`;
+                let scores = [];
+                let count = 0;
+
+                lessons.forEach(l => {
+                    const resps = l.responses.filter(r => r.email === s.email);
+                    const resp = resps.length > 0 ? resps[resps.length - 1] : null;
+                    if (resp) {
+                        scores.push(resp.totalScore);
+                        count++;
+                        csv += type === 'teacher' ? `"${resp.totalScore}点(${resp.gradeMark})",` : `"${resp.gradeMark}",`;
+                    } else {
+                        csv += `"-",`;
+                    }
+                });
+
+                const total = scores.reduce((a, b) => a + b, 0);
+                const avg = count > 0 ? (total / count).toFixed(1) : 0;
+                const finalMark = calculateOverallGradeByScore(total, parseFloat(avg));
+
+                csv += `${total},${avg},"${finalMark}"\n`;
+            });
+
+            downloadBlob(csv, `複数授業総合評価_${filterClass==='all'?'全クラス':filterClass}_${type==='teacher'?'教員用':'生徒用'}.csv`);
+        }
+
+        function downloadBlob(content, filename) {
+            const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        function triggerPrintMode() {
+            switchTab('cards');
+            setTimeout(() => window.print(), 300);
+        }
+
+        function escapeHTML(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag));
+        }
+    </script>
+</body>
+</html>
