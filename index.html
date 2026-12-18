@@ -200,8 +200,8 @@
                     </div>
 
                     <div class="space-y-2">
-                        <label class="block text-xs font-bold text-slate-700">直接コピペ（クラス / 出席番号 / 氏名 / メールアドレス）</label>
-                        <textarea id="roster-paste-input" rows="5" placeholder="1年1組	1	相田 翔太	s2026001@school.ed.jp&#10;1年1組	2	石井 葵	s2026002@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
+                        <label class="block text-xs font-bold text-slate-700">直接コピペ（学年 / クラス / 番号 / 氏名 / メール、または 学年入りクラス / 番号 / 氏名 / メール）</label>
+                        <textarea id="roster-paste-input" rows="5" placeholder="1	1	1	相田 翔太	s2026001@school.ed.jp&#10;1年1組	2	石井 葵	s2026002@school.ed.jp" class="w-full p-3 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500"></textarea>
                         <button onclick="processRosterPastedText()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 rounded-xl text-xs transition">
                             名簿テキストを登録する
                         </button>
@@ -316,13 +316,13 @@
 
                     <div class="bg-amber-50/70 border border-amber-200 p-4 rounded-xl space-y-2 text-xs">
                         <div class="flex justify-between items-center">
-                            <span class="font-bold text-amber-900">評価記号（A°, A, B°, B, C°, C）への変換</span>
+                            <span class="font-bold text-amber-900">評価記号（A°, A, B等）への変換</span>
                             <button onclick="addLessonGradeRow()" class="text-amber-700 font-bold hover:underline">+ 段階追加</button>
                         </div>
-                        <div id="lesson-grade-rules-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 pt-1"></div>
+                        <div id="lesson-grade-rules-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 pt-1"></div>
                         <div class="pt-2 border-t border-amber-200 flex items-center gap-2">
                             <span>その他 ➔</span>
-                            <input type="text" id="lesson-grade-default-mark" value="C" class="w-16 p-1 border rounded text-center font-bold">
+                            <input type="text" id="lesson-grade-default-mark" value="D" class="w-16 p-1 border rounded text-center font-bold">
                         </div>
                     </div>
                 </div>
@@ -442,7 +442,7 @@
                     <div class="pt-2 border-t border-amber-200 flex items-center justify-between gap-2 text-xs flex-wrap">
                         <div class="flex items-center gap-2">
                             <span class="font-bold text-slate-700">その他 (上記未満の最下位) ➔ 総合評価:</span>
-                            <input type="text" id="summary-rule-default-mark" value="C" class="w-16 p-1.5 border border-slate-300 rounded text-center font-black text-rose-600">
+                            <input type="text" id="summary-rule-default-mark" value="D" class="w-16 p-1.5 border border-slate-300 rounded text-center font-black text-rose-600">
                         </div>
                         <button onclick="saveSummaryRulesAndRecalculate()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition shadow-sm">
                             設定を保存して総合評価を適用
@@ -571,7 +571,7 @@
                     <div class="bg-brand-600 text-white font-black w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 text-xs">3</div>
                     <div class="space-y-1">
                         <h4 class="font-bold text-slate-900 text-sm"><i class="fa-solid fa-layer-group text-brand-600"></i> 複数授業の総合評価（「③ 複数授業 総合評価」タブ）</h4>
-                        <p class="text-slate-600 text-xs leading-relaxed">全授業の「合計点」または「平均点」に基づいて学期末等の総合評価（A°, A, B°, B, C°, Cなど）を一括自動算出します。</p>
+                        <p class="text-slate-600 text-xs leading-relaxed">全授業の「合計点」または「平均点」に基づいて学期末等の総合評価（A°, A, Bなど）を一括自動算出します。</p>
                     </div>
                 </div>
 
@@ -603,11 +603,10 @@
         let summaryRules = [
             { minScore: 24, mark: 'A°' },
             { minScore: 20, mark: 'A' },
-            { minScore: 16, mark: 'B°' },
-            { minScore: 12, mark: 'B' },
-            { minScore: 8, mark: 'C°' }
+            { minScore: 16, mark: 'B' },
+            { minScore: 12, mark: 'C' }
         ];
-        let summaryDefaultMark = 'C';
+        let summaryDefaultMark = 'D';
 
         const STORAGE_KEY = 'auto_grade_tool_data_v2026';
         let autoSaveTimer = null;
@@ -709,6 +708,7 @@
             return { name: emailDefault, className: '1組', studentNo: defaultIndex };
         }
 
+        // 年・組の表記ゆれを吸収しつつ比較するための正規化（例: "1年2組" / "1-2" / "１年２組" -> "1-2"）
         function normalizeClassStr(str) {
             if (!str) return '';
             let s = String(str)
@@ -718,6 +718,13 @@
                 .replace(/組$/g, '')
                 .replace(/--+/g, '-');
             return s;
+        }
+
+        // 「1年6組」「1-6」「6組」から組の数字（6）だけを取り出す
+        function extractClassNum(str) {
+            const s = normalizeClassStr(str);
+            const parts = s.split('-');
+            return parts[parts.length - 1];
         }
 
         function normalizeNameStr(str) {
@@ -787,37 +794,44 @@
             });
         }
 
-        // 配列から名簿を取り込む（クラス / 出席番号 / 氏名 / メールアドレス の固定順を優先）
         function processRosterRows(rows) {
             let count = 0;
-            rows.forEach((cols, idx) => {
+            rows.forEach((cols, index) => {
                 if (!Array.isArray(cols)) return;
                 const strCols = cols.map(c => c == null ? '' : String(c).trim());
                 if (strCols.every(c => !c)) return;
                 const lineStr = strCols.join(' ');
-                if (idx === 0 && (lineStr.includes('メールアドレス') || lineStr.includes('氏名') || lineStr.toLowerCase().includes('email') || lineStr.toLowerCase().includes('name') || lineStr.includes('クラス') || lineStr.includes('番号'))) {
+                if (index === 0 && (lineStr.includes('メール') || lineStr.includes('氏名') || lineStr.toLowerCase().includes('email') || lineStr.toLowerCase().includes('name') || lineStr.includes('クラス') || lineStr.includes('学年') || lineStr.includes('番号'))) {
                     return;
                 }
 
-                const emailIdx = strCols.findIndex(c => c.includes('@'));
-                if (emailIdx === -1) return;
-                const email = strCols[emailIdx].toLowerCase();
+                const emailColIdx = strCols.findIndex(c => c.includes('@'));
+                if (emailColIdx === -1) return;
+                const email = strCols[emailColIdx].toLowerCase();
 
-                let className = '';
-                let studentNo = null;
-                let name = '';
+                let className = '', studentNo = null, name = '';
+                const toHalf = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 
-                if (emailIdx >= 3) {
+                if (emailColIdx >= 4) {
+                    // 5列パターン: 学年 / 組 / 番号 / 氏名 / メール
+                    const rawGrade = toHalf(strCols[0]);
+                    const rawClass = toHalf(strCols[1]);
+                    const g = rawGrade ? (rawGrade.includes('年') ? rawGrade : rawGrade + '年') : '';
+                    const c = rawClass ? (rawClass.includes('組') ? rawClass : rawClass + '組') : '';
+                    className = `${g}${c}`;
+                    studentNo = parseInt(toHalf(strCols[2]).replace(/[^0-9]/g, ''), 10) || null;
+                    name = strCols[3];
+                } else if (emailColIdx === 3) {
+                    // 4列パターン: クラス(例: 1年6組) / 番号 / 氏名 / メール
                     className = strCols[0];
-                    const rawNo = strCols[1].replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, '');
-                    studentNo = parseInt(rawNo, 10) || null;
+                    studentNo = parseInt(toHalf(strCols[1]).replace(/[^0-9]/g, ''), 10) || null;
                     name = strCols[2];
                 } else {
                     const restCols = [...strCols];
-                    restCols.splice(emailIdx, 1);
+                    restCols.splice(emailColIdx, 1);
                     restCols.filter(Boolean).forEach(col => {
-                        if (!studentNo && /^\d{1,3}$/.test(col)) {
-                            studentNo = parseInt(col, 10);
+                        if (!studentNo && /^\d{1,3}$/.test(toHalf(col))) {
+                            studentNo = parseInt(toHalf(col), 10);
                         } else if (!className && (col.includes('組') || col.includes('年') || col.includes('クラス') || /^[1-9][A-Z]$/i.test(col) || /^[1-9]-[1-9]$/.test(col))) {
                             className = col;
                         } else if (!name) {
@@ -926,14 +940,8 @@
                 charDefaultScore: 1,
                 kwLevels: [{ count: 3, score: 6 }, { count: 2, score: 5 }, { count: 1, score: 3 }],
                 kwDefaultScore: 0,
-                gradeLevels: [
-                    { minScore: 12, mark: 'A°' },
-                    { minScore: 10, mark: 'A' },
-                    { minScore: 8, mark: 'B°' },
-                    { minScore: 6, mark: 'B' },
-                    { minScore: 4, mark: 'C°' }
-                ],
-                gradeDefaultMark: 'C',
+                gradeLevels: [{ minScore: 12, mark: 'A°' }, { minScore: 10, mark: 'A' }, { minScore: 8, mark: 'B' }, { minScore: 6, mark: 'C' }],
+                gradeDefaultMark: 'D',
                 responses: []
             });
             activeLessonId = lessonId;
@@ -1042,14 +1050,14 @@
 
         function addLessonCharRow() { const l = getActiveLesson(); l.charLevels.push({ min: 50, score: 2 }); renderLessonRuleForms(l); saveToLocalStorage(); }
         function addLessonKwRow() { const l = getActiveLesson(); l.kwLevels.push({ count: 1, score: 1 }); renderLessonRuleForms(l); saveToLocalStorage(); }
-        function addLessonGradeRow() { const l = getActiveLesson(); l.gradeLevels.push({ minScore: 4, mark: 'C°' }); renderLessonRuleForms(l); saveToLocalStorage(); }
+        function addLessonGradeRow() { const l = getActiveLesson(); l.gradeLevels.push({ minScore: 5, mark: 'C' }); renderLessonRuleForms(l); saveToLocalStorage(); }
 
         function saveAndApplyLessonRules() {
             const lesson = getActiveLesson();
             lesson.keywords = document.getElementById('lesson-keywords').value.split(',').map(s => s.trim()).filter(Boolean);
             lesson.charDefaultScore = parseInt(document.getElementById('lesson-char-default-score').value) || 1;
             lesson.kwDefaultScore = parseInt(document.getElementById('lesson-kw-default-score').value) || 0;
-            lesson.gradeDefaultMark = document.getElementById('lesson-grade-default-mark').value || 'C';
+            lesson.gradeDefaultMark = document.getElementById('lesson-grade-default-mark').value || 'D';
 
             lesson.charLevels.sort((a,b) => b.min - a.min);
             lesson.kwLevels.sort((a,b) => b.count - a.count);
@@ -1102,8 +1110,8 @@
                 try {
                     const data = new Uint8Array(evt.target.result);
                     const workbook = XLSX.read(data, { type: 'array' });
-                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: '' });
-                    processLessonRows(rows);
+                    const csvText = XLSX.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]]);
+                    processLessonCSVText(csvText);
                 } catch (err) {
                     alert('回答エクセルファイルの読み込みに失敗しました。');
                 }
@@ -1115,38 +1123,30 @@
         function processLessonPastedText() {
             const text = document.getElementById('lesson-paste-input').value;
             if (!text.trim()) return;
-            const rows = text.split(/\r?\n/).filter(l => l.trim()).map(line => {
-                let cols = line.split('\t');
-                if (cols.length < 2) cols = line.split(',');
-                if (cols.length < 2) cols = line.split(/[：:]/);
-                return cols;
-            });
-            processLessonRows(rows);
+            processLessonCSVText(text);
             document.getElementById('lesson-paste-input').value = '';
         }
 
-        function processLessonRows(rows) {
+        function processLessonCSVText(csvText) {
             const lesson = getActiveLesson();
+            const lines = csvText.split(/\r?\n/);
             let imported = [];
             let extractedKeywords = [];
             let mismatchCount = 0;
 
-            rows.forEach((cols, idx) => {
-                if (!Array.isArray(cols)) return;
-                const strCols = cols.map(c => c == null ? '' : String(c).trim());
-                if (strCols.every(c => !c)) return;
+            lines.forEach((line, idx) => {
+                if (!line.trim()) return;
 
-                const headerStr = strCols.join(' ');
                 const isHeader = idx === 0 && (
-                    headerStr.includes('タイムスタンプ') ||
-                    headerStr.includes('メールアドレス') ||
-                    headerStr.includes('ヒント') ||
-                    headerStr.includes('学年') ||
-                    headerStr.includes('キーワード')
+                    line.includes('タイムスタンプ') ||
+                    line.includes('メールアドレス') ||
+                    line.includes('ヒント') ||
+                    line.includes('学年') ||
+                    line.includes('キーワード')
                 );
 
                 if (isHeader) {
-                    const matches = headerStr.match(/「([^」]+)」/g);
+                    const matches = line.match(/「([^」]+)」/g);
                     if (matches && matches.length > 0) {
                         extractedKeywords = [...new Set(matches.map(m => m.replace(/[「」]/g, '').trim()).filter(Boolean))];
                         lesson.keywords = extractedKeywords;
@@ -1156,19 +1156,23 @@
                     return;
                 }
 
+                let cols = line.split('\t');
+                if (cols.length < 2) cols = line.split(',');
+                if (cols.length < 2) cols = line.split(/[：:]/);
+
                 let timestamp = '', email = '', text = '';
                 let inputGrade = '', inputClass = '', inputNo = null, inputName = '';
                 let mismatchDetails = [];
 
-                if (strCols.length >= 7) {
-                    timestamp = strCols[0];
-                    email = strCols[1].toLowerCase();
-                    inputGrade = strCols[2];
-                    inputClass = strCols[3];
-                    const rawNo = strCols[4];
+                if (cols.length >= 7) {
+                    timestamp = cols[0].replace(/^"(.*)"$/, '$1').trim();
+                    email = cols[1].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                    inputGrade = cols[2].replace(/^"(.*)"$/, '$1').trim();
+                    inputClass = cols[3].replace(/^"(.*)"$/, '$1').trim();
+                    const rawNo = cols[4].replace(/^"(.*)"$/, '$1').trim();
                     inputNo = parseInt(rawNo.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, ''), 10) || null;
-                    inputName = strCols[5];
-                    text = strCols.slice(6).join(' ').trim();
+                    inputName = cols[5].replace(/^"(.*)"$/, '$1').trim();
+                    text = cols.slice(6).join(' ').replace(/^"(.*)"$/, '$1').trim();
 
                     let fullInputClass = '';
                     if (inputGrade && inputClass) {
@@ -1199,16 +1203,16 @@
                             studentNo: inputNo || (Object.keys(roster).length + 1)
                         };
                     }
-                } else if (strCols.length >= 3) {
-                    timestamp = strCols[0];
-                    email = strCols[1].toLowerCase();
-                    text = strCols[2];
-                } else if (strCols.length === 2) {
-                    email = strCols[0].toLowerCase();
-                    text = strCols[1];
-                } else if (strCols.length === 1) {
+                } else if (cols.length >= 3) {
+                    timestamp = cols[0].replace(/^"(.*)"$/, '$1').trim();
+                    email = cols[1].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                    text = cols[2].replace(/^"(.*)"$/, '$1').trim();
+                } else if (cols.length === 2) {
+                    email = cols[0].replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+                    text = cols[1].replace(/^"(.*)"$/, '$1').trim();
+                } else if (cols.length === 1) {
                     email = `student_${idx}@school.ed.jp`;
-                    text = strCols[0];
+                    text = cols[0].replace(/^"(.*)"$/, '$1').trim();
                 }
 
                 if (text) {
@@ -1480,7 +1484,7 @@
         }
 
         function saveSummaryRulesAndRecalculate() {
-            summaryDefaultMark = document.getElementById('summary-rule-default-mark').value || 'C';
+            summaryDefaultMark = document.getElementById('summary-rule-default-mark').value || 'D';
             saveToLocalStorage();
             renderSummaryTable();
             alert('点数判定ルールを保存して総合評価を更新しました！');
